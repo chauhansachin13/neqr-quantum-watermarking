@@ -1,5 +1,19 @@
 # Changelog
 
+## 3.1.0
+
+PhotoShield becomes an upload-first web app that is easy to use on a desktop browser.
+
+- **One upload box on the first page.** A photo is protected as soon as it is chosen or dropped, and a row of sample photos (objects and scenery) is offered for people who have none at hand. The page then leads through four steps: choose a photo, photo is protected, try to edit it, check and repair.
+- **Edit like an attacker.** Six one-click local edits (erase, paste, write text, copy a part, blur, paste that keeps the hidden bits), six whole-photo changes, a choice of edit size, and free drawing with the mouse. Edits now add up (`"stack": true` on `POST /api/attack`) until *Remove all edits* is pressed.
+- **Results in plain words.** One sentence says what was found; the checked photo, the edit map and the repaired photo stand side by side; the classifier's guess is shown with its confidence. A change to the whole photo and a photo that does not match its password get their own explanations.
+- **Check a photo** (`POST /api/check`): a protected photo that was saved earlier is checked with the password alone. The photo ID and the mode travel inside the PNG as a text chunk and the ID is also in the file name (`photoshield_<id>.png`); the mode is found by trying the keyed schemes when the chunk is gone.
+- **Sample photos** (`GET /api/sample/<name>.png`, `samples` in `/api/meta`): thumbnails of the photos that can be loaded without the network.
+- **Other pages**: *How it works* (six steps and the animation, whose captions no longer assume the Airplane photo), *Ask a question* (the assistant) and *For researchers* (all seven modes, block inspector, noise test, paper checks).
+- **Look**: white cards on light grey, one accent colour, the system font and one line-icon set. The dark theme, the hero section and the decorative animations of the old page are gone.
+- Local edits fall back to a bundled donor photo when the standard test images are not downloaded.
+- 9 new tests (211 in all).
+
 ## 3.0.2
 
 - **Beginner-Friendly Studio & Interactive Animation (`Show Inside Working`)**:

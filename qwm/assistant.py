@@ -45,7 +45,7 @@ _CURATED_CHUNKS: tuple[KnowledgeChunk, ...] = (
             "• **202+ pytest tests (~87.8% coverage)** across 16 test files (`tests/test_gates.py`, `test_circuits.py`, `test_neqr.py`, `test_lean_circuits.py`, `test_shallow_circuits.py`, `test_superposition.py`, `test_watermark.py`, `test_secure.py`, `test_v2_studies.py`, `test_enhancements_v3.py`, `test_classifier_resources.py`, `test_metrics_attacks.py`, `test_cli.py`, `test_web.py`, and `test_assistant.py`).\n"
             "• **Exact Quantum Equivalence Checks:** Exhaustively verified reversible gate truth tables (`RHA/RFA/RPA`, `RHS/RFS/RPS`, `D4`, `QE`) and proved exact unitary equality (`Operator`) for my 44q Lean and 69q Shallow Brent-Kung CLA circuits + Eq. 12–16 unitary inverse `U†|W> = |C> ⊗ |Wb>`.\n"
             "• **Large-Scale Empirical Studies:** Ran 1,320 local tamper/forgery trials (`qwm tamper-study`), noisy IBM heavy-hex + thermal T1/T2 Aer simulations (`qwm nisq`), a 4,500-image + 800-image open-set AI benchmark (`qwm classifier-benchmark`), and Table 9 / sphere-packing consistency checks (`qwm paper-checks`).\n"
-            "• **Web E2E, Lint, Security & CI:** Verified desktop & mobile browser flows with zero console/network errors, `ruff` + Bandit (`--select S`) security checks, wheel packaging, and GitHub Actions CI on Python 3.10 & 3.12."
+            "• **Web E2E, Lint, Security & CI:** Verified the web app flows in a desktop browser with zero console or network errors, `ruff` + Bandit (`--select S`) security checks, wheel packaging, and GitHub Actions CI on Python 3.10 & 3.12."
         ),
         followups=(
             "What bugs did you find in the base paper?",
@@ -60,7 +60,7 @@ _CURATED_CHUNKS: tuple[KnowledgeChunk, ...] = (
         tags="what is project app objective purpose built made created developer author sachin overview neqr quantum watermarking",
         priority=1.14,
         answer=(
-            "I built **PhotoShield / NEQR Quantum Image Watermarking (v3.0.2)** — a complete, tested classical simulation and extension of Sahu et al. (*Array* 31, 2026):\n"
+            "I built **PhotoShield / NEQR Quantum Image Watermarking (v3.1.0)** — a complete, tested classical simulation and extension of Sahu et al. (*Array* 31, 2026):\n"
             "• **Invisible Watermarking & Tamper Localization:** Hides a 2-bpp cryptographic/quantum watermark inside any photo so human eyes see >98.4% similarity while edits down to 2×2 or 8×8 blocks are flagged in red.\n"
             "• **Automatic Self-Recovery:** My `recovery-dual` engine hides compressed Haar clones in disjoint partner blocks so erased or forged regions heal back automatically.\n"
             "• **Quantum & AI Extensions Beyond v1:** I shrunk block circuits from 354–400 qubits down to 44–69 qubits, added 15-qubit Grover tamper search & NEQR superposition circuits, audited Table 9 & PSNR physics limits, built a 162-d open-set AI attack detector, and wrapped everything into this interactive web studio + `qwm` CLI."
@@ -462,7 +462,7 @@ class ProjectAssistant:
                 "topic_id": "overview",
                 "title": "Welcome to PhotoShield",
                 "answer": (
-                    "Hey! I built this NEQR Quantum Image Watermarking project (v3.0.2). "
+                    "Hey! I built this NEQR Quantum Image Watermarking project (v3.1.0). "
                     "Ask me anything — like how Airplane watermarking works, what 202+ tests and experiments I ran, "
                     "what bugs I uncovered in the Array 2026 base paper, or how our v2/v3 blind self-recovery heals tampered images."
                 ),

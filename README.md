@@ -24,14 +24,18 @@ limitations and future-work list:
 * a **NISQ feasibility study** including **ALAP-scheduled T1/T2 thermal relaxation + idle decoherence** on IBM-style lattices;
 * a **162-d multi-domain forensic classifier** with calibrated open-set OOD detection;
 * consistency checks of reported numbers;
-* an **interactive web demo** with PNG export and live noisy block simulation.
+* **PhotoShield**, an upload-first web app: protect a photo, edit it, and see the edit found and repaired.
 
 Everything runs on classical hardware. No quantum advantage is claimed.
 
 <p align="center">
-  <img src="docs/images/demo.jpg" width="100%" alt="Interactive demo: hero, scheme selection, blind verification with self-recovery, and the circuit inspector">
-  <br><em><code>qwm serve</code>: embed, attack by painting or forging, verify and repair blindly, identify the attack, and run any 2×2 block through the circuits.</em>
+  <img src="docs/images/app_1_choose.jpg" width="100%" alt="PhotoShield first page: an upload box and a row of sample photos">
+  <br><em><code>qwm ui</code> opens PhotoShield. The first page is one upload box.</em>
 </p>
+
+| The photo is protected | Edit it like an attacker | The edit is found and repaired |
+|---|---|---|
+| ![Original and protected photo side by side](docs/images/app_2_protected.jpg) | ![Edit tools next to the photo](docs/images/app_3_edit.jpg) | ![Edited photo, edit map and repaired photo](docs/images/app_4_result.jpg) |
 
 ## Highlights of v2
 
@@ -68,7 +72,7 @@ The scikit-image samples and synthetic images work offline (`--offline`).
 ## Quick start
 
 ```bash
-qwm ui                        # simple Nixtio Bento dashboard on http://127.0.0.1:8765 (or `qwm serve`)
+qwm ui                        # PhotoShield web app on http://127.0.0.1:8765 (same as `qwm serve`)
 qwm run                       # one-command complete paper + v2/v3 showcase (worked block, PSNR, NISQ, superposition)
 qwm demo                      # worked 2x2 example + Sec. 3.5 inverse U^dagger|W>=|C>(x)|Wb> + 13q superposition
 qwm superposition             # full NEQR superposition PPB, Grover tamper search, & 47q MPS verification
@@ -93,6 +97,30 @@ qwm evaluate | attacks | quantum-metrics | classify | resources | draw     # v1 
 qwm tamper-study | nisq --shallow --thermal | classifier-benchmark | paper-checks
 bash scripts/reproduce_all.sh                                             # everything
 ```
+
+### PhotoShield web app
+
+`qwm ui` starts a small web app for a desktop browser. It needs nothing but
+Python: the server is the standard library's HTTP server and the page is plain
+HTML, CSS and JavaScript.
+
+| Page | What you do there |
+|---|---|
+| **Protect a photo** | Upload a photo or pick a sample. It is protected at once and can be downloaded. Then edit it (erase a part, paste an object, write text, draw with the mouse, add noise, save as JPEG) and press *Check this photo*: the edit is marked in red, the photo is repaired from its hidden backups and a Random Forest names the kind of change. |
+| **Check a photo** | Upload a protected photo that was saved earlier and type its password. Nothing else is needed. |
+| **How it works** | The six steps in plain words, and a short animation. |
+| **Ask a question** | A local assistant that answers from the project's documents. |
+| **For researchers** | All seven embedding modes, one 2×2 block through every circuit, the noise test and the checks of the base paper. |
+
+A protected photo is a 256 × 256 grey PNG. It carries its *photo ID* (the
+nonce, which is not secret) and its mode in a PNG text chunk, and the ID is
+also part of the file name (`photoshield_<id>.png`). This is why a saved photo
+can be checked with the password alone, also after it went through an editor
+that drops the text chunk.
+
+<p align="center">
+  <img src="docs/images/app_5_check.jpg" width="80%" alt="Check a photo: a saved protected photo passes the check">
+</p>
 
 ### Python API
 
@@ -439,10 +467,10 @@ qwm/
   paper_checks.py      v2: Fuchs-van de Graaf check of Table 9, PSNR bounds at 2 bpp
   studies.py           v2/v3: tamper / NISQ / thermal / classifier / consistency study runners
   metrics/ attacks.py classifier/ resources.py experiments.py cli.py
-  web/                 v2/v3: qwm serve (stdlib HTTP server + static SPA with live NISQ & PNG export)
+  web/                 PhotoShield: stdlib HTTP server + static single-page app (qwm ui / qwm serve)
 docs/                  IMPROVEMENTS.md (v2/v3), algorithm.md (v1), images/
 scripts/               reproduce_all.sh, worked_example.py, train_classifier.py
-tests/                 pytest suite (198 tests)
+tests/                 pytest suite (211 tests)
 results/               generated tables and figures
 ```
 

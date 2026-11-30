@@ -351,21 +351,27 @@ magnitude, the top histogram bins and JPEG blockiness
 
 ---
 
-## 7. Interactive demo (`qwm serve`)
+## 7. PhotoShield web app (`qwm ui`)
 
 A dependency-free web app (standard-library HTTP server plus vanilla JS) runs
-the real implementation:
+the real implementation. Since 3.1.0 its first page is a single upload box, and
+the app leads through four steps:
 
-* embed with any of the four schemes;
-* attack the image by painting on it, applying a local forgery or applying a
-  global attack;
-* verify and repair it;
-* identify the attack with the classifier;
-* click any 2×2 block to run it through the NEQR encoder and every block
-  circuit.
+* choose a photo (upload one or pick a sample);
+* see the original and the protected photo side by side, and download the
+  protected one;
+* edit it by painting on it, applying a local forgery or changing the whole
+  photo;
+* check it: the edit is marked, the photo is repaired and the classifier names
+  the kind of change.
 
-Its visual design is a monochrome editorial layout with a large display
-headline, a vertical navigation rail and numbered chapters.
+A second page checks a protected photo that was saved earlier with the password
+alone. The remaining pages hold the explanation and animation, the assistant,
+and the research tools (all seven modes, any 2×2 block through the NEQR encoder
+and every block circuit, the noise test and the paper checks).
+
+The design is plain on purpose: white cards on light grey, one accent colour,
+the system font and one set of line icons.
 
 ---
 
