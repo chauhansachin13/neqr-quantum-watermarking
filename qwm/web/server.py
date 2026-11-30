@@ -8,9 +8,11 @@ comes from the same code as the CLI and the experiments.
 
 Endpoints (POST bodies and responses are JSON, images are PNG data URLs):
 
-* ``GET  /api/meta``      images, schemes, attacks, classifier status
+* ``GET  /api/meta``      images, sample photos, schemes, attacks, classifier status
+* ``GET  /api/sample/<name>.png``  thumbnail of a sample photo
 * ``POST /api/embed``     ``{image | upload, mode, key, nonce}`` -> cover, watermarked, metrics
-* ``POST /api/attack``    ``{session, kind: global|local|paint, name, params | image}``
+* ``POST /api/check``     ``{upload, key, photo_id?, filename?}`` -> blind check of a saved protected photo
+* ``POST /api/attack``    ``{session, kind: global|local|paint|none, name, params | image, stack?}``
 * ``POST /api/verify``    ``{session}`` -> tamper overlay, verdict, repaired image
 * ``POST /api/classify``  ``{session}`` -> attack-class probabilities
 * ``POST /api/block``     ``{session, row, col}`` -> the 2x2 block through every circuit
@@ -22,10 +24,13 @@ from __future__ import annotations
 
 import base64
 import json
+import re
+import struct
 import threading
 import time
 import uuid
 import webbrowser
+import zlib
 from collections import OrderedDict
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -58,26 +63,87 @@ MODES = {
     "recovery-dual": "v3 dual-partner Haar self-recovery (8x8 blocks, 2^-16 MAC)",
 }
 LOCAL_EDITS = ("text_overlay", "blackout", "copy_move", "splice", "lsb_preserving_splice", "local_blur")
+KEYED_MODES = ("keyed", "keyed-opt", "recovery", "recovery-dual")
+BLOCK_SIZE = {"keyed": 2, "keyed-opt": 2, "recovery": 4, "recovery-dual": 8}
+
+#: sample photos offered on the first page (objects and scenery only), in display order
+SAMPLE_PHOTOS = (
+    ("airplane", "Airplane"),
+    ("boat", "Boat"),
+    ("peppers", "Peppers"),
+    ("house", "House"),
+    ("baboon", "Baboon"),
+    ("fruits", "Fruits"),
+    ("flowers", "Flowers"),
+    ("lake", "Lake"),
+    ("coins", "Coins"),
+    ("moon", "Moon"),
+    ("rocket", "Rocket"),
+    ("coffee", "Coffee cup"),
+    ("clock", "Clock"),
+    ("horse", "Horse"),
+)
+THUMB = 160
+MAX_CHECK_SIDE = 1024  # protected photos are 256 x 256; anything much larger is not one of ours
+NO_MATCH_SHARE = 0.9  # this share of failed blocks means "wrong password / not a protected photo"
+
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+PNG_TEXT_KEY = "PhotoShield"
+PHOTO_ID_OK = re.compile(r"[A-Za-z0-9]{4,32}")
+PHOTO_ID_IN_NAME = re.compile(r"photoshield[_-]([A-Za-z0-9]{4,32})", re.IGNORECASE)
 
 
 # --------------------------------------------------------------------------- #
 # image helpers
 # --------------------------------------------------------------------------- #
-def to_data_url(img: np.ndarray) -> str:
+def png_add_text(png: bytes, key: str, value: str) -> bytes:
+    """Return ``png`` with one ``tEXt`` chunk inserted right after ``IHDR``."""
+    if not png.startswith(PNG_SIGNATURE):
+        raise ValueError("not a PNG file")
+    data = key.encode("latin-1") + b"\x00" + value.encode("latin-1")
+    chunk = struct.pack(">I", len(data)) + b"tEXt" + data + struct.pack(">I", zlib.crc32(b"tEXt" + data) & 0xFFFFFFFF)
+    head = len(PNG_SIGNATURE) + 4 + 4 + 13 + 4  # signature + the IHDR chunk
+    return png[:head] + chunk + png[head:]
+
+
+def png_read_text(png: bytes, key: str) -> str | None:
+    """Value of the first ``tEXt`` chunk named ``key`` (``None`` if absent or not a PNG)."""
+    if not png.startswith(PNG_SIGNATURE):
+        return None
+    pos, want = len(PNG_SIGNATURE), key.encode("latin-1") + b"\x00"
+    while pos + 8 <= len(png):
+        (length,) = struct.unpack(">I", png[pos : pos + 4])
+        ctype, body = png[pos + 4 : pos + 8], png[pos + 8 : pos + 8 + length]
+        if ctype == b"tEXt" and body.startswith(want):
+            return body[len(want) :].decode("latin-1")
+        if ctype == b"IEND":
+            break
+        pos += 12 + length
+    return None
+
+
+def to_data_url(img: np.ndarray, text: dict | None = None) -> str:
+    """PNG data URL of ``img``; ``text`` is stored in the file as a ``PhotoShield`` text chunk."""
     arr = np.asarray(img)
     if arr.ndim == 3:
         arr = cv2.cvtColor(arr, cv2.COLOR_RGB2BGR)
     ok, buf = cv2.imencode(".png", arr)
     if not ok:  # pragma: no cover
         raise RuntimeError("PNG encoding failed")
-    return "data:image/png;base64," + base64.b64encode(buf.tobytes()).decode("ascii")
+    png = buf.tobytes()
+    if text:
+        png = png_add_text(png, PNG_TEXT_KEY, json.dumps(text, separators=(",", ":")))
+    return "data:image/png;base64," + base64.b64encode(png).decode("ascii")
+
+
+def data_url_bytes(url: str) -> bytes:
+    if not isinstance(url, str) or "," not in url:
+        raise ValueError("expected a data URL")
+    return base64.b64decode(url.split(",", 1)[1], validate=False)
 
 
 def from_data_url(url: str) -> np.ndarray:
-    if not isinstance(url, str) or "," not in url:
-        raise ValueError("expected a data URL")
-    raw = base64.b64decode(url.split(",", 1)[1], validate=False)
-    img = cv2.imdecode(np.frombuffer(raw, dtype=np.uint8), cv2.IMREAD_GRAYSCALE)
+    img = cv2.imdecode(np.frombuffer(data_url_bytes(url), dtype=np.uint8), cv2.IMREAD_GRAYSCALE)
     if img is None:
         raise ValueError("could not decode the image")
     return img
@@ -103,6 +169,7 @@ class DemoApp:
 
         self.started_at = time.monotonic()
         self.sessions: OrderedDict[str, dict] = OrderedDict()
+        self._thumbs: dict[str, bytes] = {}
         self.lock = threading.Lock()
         self.assistant = ProjectAssistant()
         self.classifier = None
@@ -181,6 +248,34 @@ class DemoApp:
             return SelfRecoveringWatermark(key, nonce)
         return DualPartnerSelfRecoveringWatermark(key, nonce)
 
+    # -- sample photos ------------------------------------------------------
+    def samples(self) -> list[dict]:
+        """Sample photos that load without the network: bundled with scikit-image or already downloaded."""
+        from qwm.data import DATA_DIR, SKIMAGE_IMAGES, STANDARD_IMAGES
+
+        return [
+            {"name": name, "label": label}
+            for name, label in SAMPLE_PHOTOS
+            if name in SKIMAGE_IMAGES or (name in STANDARD_IMAGES and (DATA_DIR / f"{name}.png").exists())
+        ]
+
+    def sample_png(self, name: str) -> bytes:
+        """Small PNG thumbnail of one sample photo (cached)."""
+        from qwm.data import load_image
+
+        if name not in {s["name"] for s in self.samples()}:
+            raise KeyError(f"unknown sample photo {name!r}")
+        with self.lock:
+            png = self._thumbs.get(name)
+        if png is None:
+            ok, buf = cv2.imencode(".png", load_image(name, THUMB))
+            if not ok:  # pragma: no cover
+                raise RuntimeError("PNG encoding failed")
+            png = buf.tobytes()
+            with self.lock:
+                self._thumbs[name] = png
+        return png
+
     # -- endpoints ----------------------------------------------------------
     def meta(self) -> dict:
         from qwm.attacks import ATTACK_NAMES, DEFAULT_PARAMS
@@ -192,6 +287,7 @@ class DemoApp:
         standard = [p.stem for p in sorted((RESULTS.parent / "data" / "images").glob("*.png"))]
         return {
             "images": standard + [n for n in local if n not in standard],
+            "samples": self.samples(),
             "modes": MODES,
             "attacks": [{"name": n, "label": PRETTY_NAMES[n], "params": DEFAULT_PARAMS.get(n, {})} for n in ATTACK_NAMES if n != "no_attack"],
             "local_edits": [{"name": n, "label": PRETTY[n]} for n in LOCAL_EDITS],
@@ -232,10 +328,15 @@ class DemoApp:
         sid = self._new_session(
             {"cover": cover, "watermarked": watermarked, "attacked": watermarked.copy(), "mode": mode, "key": key, "nonce": nonce, "ref": ref, "source": source, "last_attack": "no attack"}
         )
+        # A keyed photo carries its mode and photo ID (neither is secret) inside the PNG,
+        # so that "check a photo" can verify a saved file with the password alone.
+        tag = {"v": 1, "mode": mode, "id": nonce} if mode in KEYED_MODES else None
         return {
             "session": sid,
             "cover": to_data_url(cover),
-            "watermarked": to_data_url(watermarked),
+            "watermarked": to_data_url(watermarked, tag),
+            "photo_id": nonce,
+            "download_name": f"photoshield_{nonce}.png" if PHOTO_ID_OK.fullmatch(nonce) else "photoshield_protected.png",
             "difference": to_data_url(amplified_difference(cover, watermarked)),
             "metrics": {
                 "psnr": q["psnr"],
@@ -260,6 +361,8 @@ class DemoApp:
 
         s = self._session(req["session"])
         wm = s["watermarked"]
+        # ``stack`` applies the edit on top of the edits made so far instead of the clean photo
+        base = s["attacked"] if req.get("stack") else wm
         kind = req.get("kind", "global")
         rng = np.random.default_rng(int(req.get("seed", 0)))
         if kind == "paint":
@@ -269,15 +372,18 @@ class DemoApp:
             label = "hand edit"
         elif kind == "local":
             name = req["name"]
-            donor = load_image("baboon" if s["source"] != "baboon" else "camera", SIZE)
-            attacked, _ = apply_manipulation(name, wm, rng, donor, float(req.get("fraction", 0.2)))
+            try:
+                donor = load_image("baboon" if s["source"] != "baboon" else "camera", SIZE)
+            except Exception:  # the standard set is not downloaded and there is no network
+                donor = load_image("moon" if s["source"] != "moon" else "coins", SIZE)
+            attacked, _ = apply_manipulation(name, base, rng, donor, float(req.get("fraction", 0.2)))
             label = PRETTY[name]
         elif kind == "none":
             attacked, label = wm.copy(), "no attack"
         else:
             name = req["name"]
             params = {k: v for k, v in (req.get("params") or {}).items() if v is not None}
-            attacked = apply_attack(wm, name, seed=int(req.get("seed", 0)), **params)
+            attacked = apply_attack(base, name, seed=int(req.get("seed", 0)), **params)
             label = name.replace("_", " ")
         s["attacked"] = attacked.astype(np.uint8)
         s["last_attack"] = label
@@ -334,6 +440,66 @@ class DemoApp:
         n_bad = int(tamper.sum())
         out.update(
             {
+                "overlay": to_data_url(overlay(img, tamper, block)),
+                "blocks_failed": n_bad,
+                "blocks_total": int(tamper.size),
+                "block_size": block,
+                "verdict": "authentic" if n_bad == 0 else "tampered",
+                "verify_ms": 1000 * (time.perf_counter() - t0),
+            }
+        )
+        return out
+
+    def check(self, req: dict) -> dict:
+        """Blind check of a protected photo that was saved earlier: only the password is needed.
+
+        The photo ID comes from the request, from the ``PhotoShield`` text chunk of the PNG or
+        from the file name (``photoshield_<id>.png``), in that order.  The scheme is read from
+        the text chunk, or found by trying the keyed schemes and keeping the best fit.
+        """
+        raw = data_url_bytes(req.get("upload"))
+        img = cv2.imdecode(np.frombuffer(raw, dtype=np.uint8), cv2.IMREAD_GRAYSCALE)
+        if img is None:
+            raise ValueError("could not decode the image")
+        if max(img.shape) > MAX_CHECK_SIDE or min(img.shape) < 16:
+            raise ValueError("this is not a PhotoShield photo: protected photos are 256 x 256 pixels")
+        try:
+            tag = json.loads(png_read_text(raw, PNG_TEXT_KEY) or "{}")
+        except ValueError:
+            tag = {}
+        if not isinstance(tag, dict):
+            tag = {}
+        in_name = PHOTO_ID_IN_NAME.search(str(req.get("filename") or ""))
+        photo_id = str(req.get("photo_id") or tag.get("id") or (in_name.group(1) if in_name else "")).strip()
+        if not photo_id:
+            return {"needs_photo_id": True}
+        key = str(req.get("key") or "demo-key")
+        t0 = time.perf_counter()
+        best_mode, best_share = "", 2.0
+        for mode in [tag["mode"]] if tag.get("mode") in KEYED_MODES else ["recovery-dual", "recovery", "keyed"]:
+            found = self._scheme(mode, key, photo_id).verify(img)
+            found = getattr(found, "tamper_map", found)
+            share = float(np.mean(found)) if found.size else 1.0
+            if share < best_share:
+                best_mode, best_share = mode, share
+        mode, block = best_mode, BLOCK_SIZE[best_mode]
+        matches = best_share < NO_MATCH_SHARE
+        out: dict = {"mode": mode, "photo_id": photo_id, "matches": matches, "checked": to_data_url(img)}
+        scheme = self._scheme(mode, key, photo_id)
+        if mode.startswith("recovery") and matches:
+            res = scheme.recover(img)
+            tamper = res.tamper_map
+            if tamper.any():
+                out.update({"recovered": to_data_url(res.recovered), "restored_fraction": res.restored_fraction})
+        else:
+            tamper = scheme.verify(img)
+            tamper = getattr(tamper, "tamper_map", tamper)
+        n_bad = int(tamper.sum())
+        out.update(
+            {
+                "session": self._new_session(
+                    {"cover": img, "watermarked": img, "attacked": img, "mode": mode, "key": key, "nonce": photo_id, "ref": None, "source": "upload", "last_attack": "unknown"}
+                ),
                 "overlay": to_data_url(overlay(img, tamper, block)),
                 "blocks_failed": n_bad,
                 "blocks_total": int(tamper.size),
@@ -589,6 +755,11 @@ def make_handler(app: DemoApp):
                 return self._json(200, app.resources())
             if path == "/api/paper":
                 return self._json(200, app.paper_summary())
+            if path.startswith("/api/sample/"):
+                try:
+                    return self._send(200, app.sample_png(path[len("/api/sample/") :].removesuffix(".png")), "image/png")
+                except KeyError:
+                    return self._send(404, b"not found", "text/plain")
             if path in ("/", "/index.html"):
                 path = "/index.html"
             target = (STATIC / path.lstrip("/")).resolve()
@@ -601,6 +772,7 @@ def make_handler(app: DemoApp):
                 "/api/embed": app.embed,
                 "/api/attack": app.attack,
                 "/api/verify": app.verify,
+                "/api/check": app.check,
                 "/api/classify": app.classify,
                 "/api/block": app.block,
                 "/api/nisq_block": app.nisq_block,

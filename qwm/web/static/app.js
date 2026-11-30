@@ -1,48 +1,77 @@
 "use strict";
-// Interactive controller for PhotoShield (animations, Airplane simulation & Grounded AI Q&A).
+// PhotoShield front end. One page, five views (hash routes):
+//   #/       protect a photo: choose -> protected -> try to edit -> check and repair
+//   #/check  check a protected photo that was saved earlier
+//   #/how    the steps in plain words, plus the animation (inside.js)
+//   #/ask    the project assistant
+//   #/lab    research tools: every mode, one block through the circuits, noise test, paper checks
 
 const $ = (id) => document.getElementById(id);
+
+const ROUTES = ["protect", "check", "how", "ask", "lab"];
+const STEPS = ["choose", "protected", "edit", "result"];
+const MAX_UPLOAD = 8 * 1024 * 1024;
+const NO_PEOPLE = new Set(["lena", "barbara", "woman_blonde", "woman_darkhair", "astronaut", "man", "cameraman", "camera", "livingroom"]);
+
+const LOCAL_LABEL = {
+  blackout: "a part was erased",
+  splice: "a piece of another photo was pasted in",
+  text_overlay: "text was written on the photo",
+  copy_move: "one part was copied over another",
+  local_blur: "a part was blurred",
+  lsb_preserving_splice: "a piece was pasted in and the hidden bits were kept",
+};
+const GLOBAL_LABEL = {
+  gaussian_noise: "noise was added",
+  jpeg_compression: "the photo was saved as JPEG",
+  rotation: "the photo was rotated",
+  cropping: "a corner was cropped",
+  median_filter: "the photo was smoothed",
+  histogram_equalization: "the contrast was raised",
+};
+const AI_LABEL = {
+  "No attack": "no change",
+  "Gaussian noise": "added noise (grain)",
+  "Salt-and-pepper noise": "white and black dots",
+  "Median filter": "smoothing",
+  "Histogram equalization": "a contrast change",
+  "JPEG compression": "JPEG saving",
+  Cropping: "a part cut out",
+  Rotation: "rotation",
+  "Text addition": "added text",
+};
+const MODE_NAME = {
+  "recovery-dual": "Find edits and repair them",
+  "keyed-opt": "Find edits only",
+  recovery: "Find edits and repair them (one backup)",
+  keyed: "Find edits only (plain)",
+};
+
 const state = {
-  session: null,
-  mode: "recovery-dual",
   meta: null,
+  session: null,
+  coverUrl: "",
+  protectedUrl: "",
+  canRepair: true,
+  reached: 0, // index of the furthest step that may be opened
+  canvasDirty: false,
   paintValue: 255,
-  imageSize: 256,
-  blockRow: 0,
-  blockCol: 0,
-  airplaneCover: "",
-  airplaneWm: "",
-  airplaneBlock: null,
+  editSize: 0.2,
+  checkFile: null,
+  resultToken: 0,
   lastTopic: null,
+  lab: { ready: false, session: null, row: 0, col: 0 },
 };
 
-const MODE_INFO = {
-  "recovery-dual": { title: "Auto-Heal (Best)", tag: "best", text: "Catches fake edits + heals damaged parts" },
-  "keyed-opt": { title: "Spot Edits Only", tag: "v3", text: "Sharpest look · marks edited boxes in red" },
-  opap: { title: "OPAP Base", tag: "v3", text: "High clarity baseline (needs reference)" },
-  keyed: { title: "Keyed Blind (2x2)", tag: "v2", text: "Secret-key tamper detection" },
-  recovery: { title: "Auto-Heal (4x4)", tag: "v2", text: "Older single-partner healing" },
-  lsb: { title: "LSB Replacement", tag: "base", text: "Classic baseline comparison" },
-  paper: { title: "Paper Rule (Original)", tag: "base", text: "Exact literal rule from base paper" },
-};
-
-const GLOBAL_PARAMS = {
-  gaussian_noise: ["sigma", 0.005, 0.3, 0.005, 0.02, "Strength"],
-  salt_pepper_noise: ["density", 0.005, 0.3, 0.005, 0.02, "Amount"],
-  median_filter: ["kernel", 3, 7, 2, 3, "Size"],
-  histogram_equalization: null,
-  jpeg_compression: ["quality", 10, 95, 1, 75, "Quality"],
-  cropping: ["fraction", 0.05, 0.5, 0.01, 0.2, "Cut size"],
-  rotation: ["angle", -45, 45, 1, 5, "Angle"],
-  text_addition: null,
-};
+// --------------------------------------------------------------------------- small helpers
+const fmt = (v, d = 2) => (v === null || v === undefined ? "-" : !isFinite(v) ? "no limit" : Number(v).toFixed(d));
 
 function toast(msg) {
   const t = $("toast");
   t.textContent = msg;
   t.hidden = false;
   clearTimeout(toast.timer);
-  toast.timer = setTimeout(() => (t.hidden = true), 4500);
+  toast.timer = setTimeout(() => (t.hidden = true), 6000);
 }
 
 async function api(path, body) {
@@ -53,238 +82,225 @@ async function api(path, body) {
   return data;
 }
 
-async function busy(button, fn) {
-  const html = button ? button.innerHTML : "";
-  if (button) {
-    button.disabled = true;
-    button.textContent = "Working...";
+function explain(err) {
+  const m = String((err && err.message) || err);
+  if (/expired session/.test(m)) {
+    resetWizard();
+    return "This photo is no longer in memory, because the app was restarted. Please choose the photo again.";
   }
+  if (/could not decode/.test(m)) return "This file could not be read as a photo. Please use a PNG or JPG file.";
+  if (/too large/.test(m)) return "This file is too large.";
+  if (/not a PhotoShield photo/.test(m)) return "This is not a PhotoShield photo. A protected photo is 256 by 256 pixels.";
+  if (/Failed to fetch|NetworkError|Load failed/.test(m)) return "The app is not reachable. Check that it is still running.";
+  return m;
+}
+
+// Show the "working" box while fn runs; errors become a plain message.
+async function run(text, fn) {
+  $("busy-text").textContent = text;
+  $("busy").hidden = false;
   try {
-    await fn();
+    return await fn();
   } catch (err) {
-    toast(err.message);
+    toast(explain(err));
+    return undefined;
   } finally {
-    if (button) {
-      button.disabled = false;
-      button.innerHTML = html;
-    }
+    $("busy").hidden = true;
   }
 }
 
-const fmt = (v, d = 2) => (v === null || v === undefined ? "-" : !isFinite(v) ? "inf" : Number(v).toFixed(d));
-const chip = (label, value) => `<span class="chip"><b>${value}</b>${label}</span>`;
-
-function pulseScan(photoWrapParentId) {
-  const wrap = $(photoWrapParentId) && $(photoWrapParentId).querySelector(".photo-wrap");
-  if (!wrap) return;
-  wrap.classList.remove("is-scanning");
-  void wrap.offsetWidth;
-  wrap.classList.add("is-scanning");
+function newPhotoId() {
+  const letters = "abcdefghijkmnpqrstuvwxyz23456789";
+  let id = "";
+  for (const b of crypto.getRandomValues(new Uint8Array(10))) id += letters[b % letters.length];
+  return id;
 }
 
-function markStepDone(stepNumber) {
-  document.querySelectorAll(".flow-node").forEach((el) => {
-    const n = Number(el.dataset.step);
-    el.classList.toggle("done", n < stepNumber);
-    el.classList.toggle("active", n === stepNumber);
-  });
-}
-
-function setupScrollReveals() {
-  const els = document.querySelectorAll(".reveal");
-  if (!("IntersectionObserver" in window)) {
-    els.forEach((e) => e.classList.add("visible"));
-    return;
-  }
-  const io = new IntersectionObserver(
-    (entries) => {
-      entries.forEach((ent) => {
-        if (ent.isIntersecting) {
-          ent.target.classList.add("visible");
-          ent.target.classList.remove("pre-reveal");
-          io.unobserve(ent.target);
-        }
-      });
-    },
-    { threshold: 0.08 }
-  );
-  els.forEach((el) => {
-    const rect = el.getBoundingClientRect();
-    if (rect.top > window.innerHeight * 0.95) el.classList.add("pre-reveal");
-    else el.classList.add("visible");
-    io.observe(el);
-  });
-}
-
-function setupHeroWipe() {
-  const slider = $("hero-wipe");
-  const clip = $("hero-wipe-clip");
-  const divider = $("hero-wipe-divider");
-  const stage = $("hero-wipe-stage");
-  if (!slider || !clip || !divider) return;
-  const apply = (pct) => {
-    const clamped = Math.max(0, Math.min(100, pct));
-    clip.style.clipPath = `inset(0 ${100 - clamped}% 0 0)`;
-    divider.style.left = `${clamped}%`;
-    slider.value = String(Math.round(clamped));
-  };
-  slider.addEventListener("input", () => apply(Number(slider.value)));
-  if (stage) {
-    stage.addEventListener("pointermove", (e) => {
-      if (e.buttons !== 1) return;
-      const r = stage.getBoundingClientRect();
-      apply(((e.clientX - r.left) / r.width) * 100);
-    });
-  }
-}
-
-function syncModeUI(mode) {
-  state.mode = mode;
-  document.querySelectorAll(".mode").forEach((m) => {
-    const inp = m.querySelector("input");
-    if (inp) inp.checked = inp.value === mode;
-    m.classList.toggle("selected", Boolean(inp && inp.value === mode));
-  });
-  document.querySelectorAll(".preset-card").forEach((c) => c.classList.toggle("active", c.dataset.preset === mode));
-  if ($("keyrow")) $("keyrow").style.display = mode.startsWith("keyed") || mode.startsWith("recovery") ? "" : "none";
-}
-
-function renderModes() {
-  const box = $("modes");
-  if (!box) return;
-  box.innerHTML = "";
-  for (const [mode, info] of Object.entries(MODE_INFO)) {
-    const lab = document.createElement("label");
-    lab.className = "mode" + (mode === state.mode ? " selected" : "");
-    lab.innerHTML = `<input type="radio" name="mode" value="${mode}" ${mode === state.mode ? "checked" : ""}>
-      <span><b>${info.title}<span class="tag">${info.tag}</span></b><small>${info.text}</small></span>`;
-    lab.querySelector("input").addEventListener("change", () => syncModeUI(mode));
-    box.appendChild(lab);
-  }
-  document.querySelectorAll(".preset-card").forEach((card) =>
-    card.addEventListener("click", () => {
-      syncModeUI(card.dataset.preset);
-      busy($("embed"), embed);
-    })
-  );
-}
-
-async function init() {
-  renderModes();
-  try {
-    const meta = await api("/api/meta");
-    state.meta = meta;
-    const sel = $("image");
-    for (const name of meta.images) sel.add(new Option(name, name));
-    sel.value = meta.images.includes("airplane")
-      ? "airplane"
-      : meta.images.includes("rocket")
-        ? "rocket"
-        : meta.images.includes("peppers")
-          ? "peppers"
-          : meta.images[0];
-    document.querySelectorAll(".sample-dot").forEach((b) => b.classList.toggle("active", b.dataset.sample === sel.value));
-    for (const e of meta.local_edits) $("local-name").add(new Option(e.label, e.name));
-    $("local-name").value = "lsb_preserving_splice";
-    for (const a of meta.attacks) $("global-name").add(new Option(a.label, a.name));
-    $("global-name").value = "jpeg_compression";
-    setGlobalParam();
-    $("status").textContent = "Server Ready";
-    pollClassifier();
-    await embed();
-  } catch (err) {
-    $("status").textContent = "Server offline";
-    toast(err.message);
-  }
-}
-
-async function pollClassifier() {
-  const meta = await api("/api/meta").catch(() => null);
-  if (!meta) return;
-  $("clf-info").textContent = meta.classifier.ready
-    ? "AI Detective ready to guess edit type."
-    : "AI Detective warming up in background...";
-  if (!meta.classifier.ready) setTimeout(pollClassifier, 2500);
-}
-
-async function readUpload() {
-  const f = $("upload").files[0];
-  if (!f) return null;
+function readAsDataUrl(file) {
   return new Promise((resolve, reject) => {
     const r = new FileReader();
     r.onload = () => resolve(r.result);
-    r.onerror = reject;
-    r.readAsDataURL(f);
+    r.onerror = () => reject(new Error("could not decode the file"));
+    r.readAsDataURL(file);
   });
 }
 
-async function embed() {
-  const upload = await readUpload();
-  const body = { mode: state.mode, key: $("key").value, nonce: $("nonce").value };
-  if (upload) body.upload = upload;
-  else body.image = $("image").value;
-  const r = await api("/api/embed", body);
-  state.session = r.session;
-
-  $("cover").src = r.cover;
-  $("watermarked").src = r.watermarked;
-  $("dl-watermarked").href = r.watermarked;
-  $("difference").src = r.difference;
-  $("pickbox").hidden = true;
-
-  const chosenName = body.upload ? "upload" : body.image;
-  if (!state.airplaneCover || chosenName === "airplane") {
-    state.airplaneCover = r.cover;
-    state.airplaneWm = r.watermarked;
-    if ($("hero-cover")) $("hero-cover").src = r.cover;
-    if ($("hero-wm")) $("hero-wm").src = r.watermarked;
-  } else if (chosenName !== "airplane") {
-    if ($("hero-cover")) $("hero-cover").src = r.cover;
-    if ($("hero-wm")) $("hero-wm").src = r.watermarked;
+// Centre square of the chosen picture as a PNG data URL (at most `side` pixels wide).
+async function fileToSquarePng(file, side = 768) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    await new Promise((resolve, reject) => {
+      img.onload = resolve;
+      img.onerror = () => reject(new Error("could not decode the image"));
+      img.src = url;
+    });
+    const s = Math.min(img.naturalWidth, img.naturalHeight);
+    if (s < 16) throw new Error("This picture is too small. Please choose a larger photo.");
+    const out = Math.min(side, s);
+    const c = document.createElement("canvas");
+    c.width = c.height = out;
+    c.getContext("2d").drawImage(img, (img.naturalWidth - s) / 2, (img.naturalHeight - s) / 2, s, s, 0, 0, out, out);
+    return c.toDataURL("image/png");
+  } finally {
+    URL.revokeObjectURL(url);
   }
-
-  const m = r.metrics;
-  const pct = fmt(m.ssim * 100, 1);
-  if ($("hero-match-badge")) $("hero-match-badge").textContent = `${pct}% Visual Match`;
-  const lockLabel = state.mode.startsWith("recovery") ? "Locked + Auto-Heal" : "Locked (Spot Only)";
-  $("m-ssim-pct").textContent = `${pct}% Identical to Eye · ${lockLabel}`;
-  $("embed-metrics").innerHTML =
-    chip("PSNR Clarity", `${fmt(m.psnr)} dB`) +
-    chip("SSIM Match", fmt(m.ssim, 4)) +
-    chip("Speed", `${fmt(m.embed_ms, 1)} ms`);
-
-  pulseScan("wm-card");
-  markStepDone(2);
-
-  loadCanvas(r.watermarked);
-  $("attacked").src = r.watermarked;
-  $("attack-caption").textContent = "Untouched protected photo";
-  $("attack-out").hidden = false;
-  $("verify-out").hidden = true;
-  $("verdict").hidden = true;
-  $("verify-note").hidden = false;
-  if ($("ai-result-box")) $("ai-result-box").hidden = true;
-  if ($("block-out")) $("block-out").hidden = true;
 }
 
-function pickBlock(ev) {
-  if (!state.session) return;
-  const img = $("cover");
-  const rect = img.getBoundingClientRect();
-  const x = Math.floor(((ev.clientX - rect.left) / rect.width) * state.imageSize);
-  const y = Math.floor(((ev.clientY - rect.top) / rect.height) * state.imageSize);
-  const row = Math.max(0, Math.min(state.imageSize / 2 - 1, Math.floor(y / 2)));
-  const col = Math.max(0, Math.min(state.imageSize / 2 - 1, Math.floor(x / 2)));
-  const box = $("pickbox");
-  const scale = rect.width / state.imageSize;
-  const size = Math.max(8, 2 * scale);
-  box.style.width = box.style.height = `${size}px`;
-  box.style.left = `${(col * 2 + 1) * scale - size / 2}px`;
-  box.style.top = `${(row * 2 + 1) * scale - size / 2}px`;
-  box.hidden = false;
-  inspectBlock(row, col).catch((e) => toast(e.message));
+function setupDrop(dropEl, inputEl, onFile) {
+  // the box can also be reached and opened with the keyboard
+  dropEl.tabIndex = 0;
+  dropEl.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      inputEl.click();
+    }
+  });
+  inputEl.addEventListener("change", () => {
+    const f = inputEl.files[0];
+    inputEl.value = "";
+    if (f) onFile(f);
+  });
+  for (const ev of ["dragenter", "dragover"]) {
+    dropEl.addEventListener(ev, (e) => {
+      e.preventDefault();
+      dropEl.classList.add("over");
+    });
+  }
+  for (const ev of ["dragleave", "drop"]) {
+    dropEl.addEventListener(ev, (e) => {
+      e.preventDefault();
+      dropEl.classList.remove("over");
+    });
+  }
+  dropEl.addEventListener("drop", (e) => {
+    const f = e.dataTransfer && e.dataTransfer.files[0];
+    if (f) onFile(f);
+  });
 }
 
+function fillRows(tbody, rows) {
+  tbody.textContent = "";
+  for (const cells of rows) {
+    const tr = document.createElement("tr");
+    for (const c of cells) {
+      const td = document.createElement("td");
+      if (c instanceof Node) td.appendChild(c);
+      else td.textContent = String(c);
+      tr.appendChild(td);
+    }
+    tbody.appendChild(tr);
+  }
+}
+
+function chip(label, value) {
+  const s = document.createElement("span");
+  s.className = "chip";
+  const b = document.createElement("b");
+  b.textContent = value;
+  s.append(b, document.createTextNode(label));
+  return s;
+}
+
+// --------------------------------------------------------------------------- routing
+function route() {
+  const name = location.hash.replace(/^#\/?/, "") || "protect";
+  const cur = ROUTES.includes(name) ? name : "protect";
+  for (const r of ROUTES) $("view-" + r).hidden = r !== cur;
+  document.querySelectorAll(".tabs a").forEach((a) => a.classList.toggle("active", a.dataset.route === cur));
+  if (cur !== "how") stopAnimation();
+  if (cur === "lab") labInit();
+  window.scrollTo(0, 0);
+}
+
+// --------------------------------------------------------------------------- the four steps
+function showStep(step) {
+  const idx = STEPS.indexOf(step);
+  state.reached = Math.max(state.reached, idx);
+  for (const s of STEPS) $("step-" + s).hidden = s !== step;
+  document.querySelectorAll("#stepper li").forEach((li, k) => {
+    li.classList.toggle("current", k === idx);
+    li.classList.toggle("done", k < idx);
+    li.querySelector("button").disabled = k > state.reached;
+  });
+  window.scrollTo(0, 0);
+}
+
+function resetWizard() {
+  state.session = null;
+  state.reached = 0;
+  showStep("choose");
+}
+
+function renderSamples(samples) {
+  const row = $("samples");
+  row.textContent = "";
+  for (const s of samples.slice(0, 8)) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "sample";
+    const img = document.createElement("img");
+    img.alt = "";
+    img.src = `/api/sample/${encodeURIComponent(s.name)}.png`;
+    img.onerror = () => b.remove();
+    const label = document.createElement("span");
+    label.textContent = s.label;
+    b.append(img, label);
+    b.addEventListener("click", () => protect({ image: s.name }));
+    row.appendChild(b);
+  }
+  row.parentElement.hidden = samples.length === 0;
+}
+
+async function protectFile(file) {
+  if (!/^image\//.test(file.type)) return toast("This is not a picture file. Please choose a PNG or JPG photo.");
+  await run("Reading your photo", async () => {
+    const upload = await fileToSquarePng(file);
+    await protect({ upload }, true);
+  });
+}
+
+async function protect(source, nested = false) {
+  const work = async () => {
+    const mode = document.querySelector('input[name="opt-mode"]:checked').value;
+    const r = await api("/api/embed", { mode, key: $("opt-key").value.trim() || "demo-key", nonce: newPhotoId(), ...source });
+    state.session = r.session;
+    state.coverUrl = r.cover;
+    state.protectedUrl = r.watermarked;
+    state.canRepair = mode.startsWith("recovery");
+    state.reached = 2; // a new photo: the old result no longer applies
+    $("p-cover").src = r.cover;
+    $("p-protected").src = r.watermarked;
+    $("p-diff").src = r.difference;
+    const dl = $("p-download");
+    dl.href = r.watermarked;
+    dl.download = r.download_name;
+    const m = r.metrics;
+    $("p-line").textContent = `It looks the same as the original. Picture quality is ${fmt(m.psnr, 1)} dB; above 40 dB the eye sees no difference.`;
+    const facts = [
+      ["Protection type", MODE_NAME[mode] || mode],
+      ["Password", r.key],
+      ["Photo ID", r.photo_id],
+      ["Picture quality (PSNR)", `${fmt(m.psnr, 2)} dB`],
+      ["Similarity (SSIM)", fmt(m.ssim, 4)],
+      ["Hidden data", "2 bits in every pixel"],
+      ["Time taken", `${fmt(m.embed_ms, 1)} ms`],
+    ];
+    const dlist = $("p-facts");
+    dlist.textContent = "";
+    for (const [k, v] of facts) {
+      const dt = document.createElement("dt");
+      dt.textContent = k;
+      const dd = document.createElement("dd");
+      dd.textContent = v;
+      dlist.append(dt, dd);
+    }
+    showStep("protected");
+  };
+  return nested ? work() : run("Protecting the photo", work);
+}
+
+// ----- step 3: the edit canvas
 function loadCanvas(src) {
   const c = $("canvas");
   const ctx = c.getContext("2d");
@@ -294,7 +310,13 @@ function loadCanvas(src) {
     ctx.drawImage(im, 0, 0, c.width, c.height);
   };
   im.src = src;
-  state.canvasSrc = src;
+}
+
+function enterEdit() {
+  loadCanvas(state.protectedUrl);
+  state.canvasDirty = false;
+  $("edit-note").textContent = "Draw on the photo with your mouse, or pick an edit on the right.";
+  showStep("edit");
 }
 
 function setupPaint() {
@@ -306,7 +328,7 @@ function setupPaint() {
     const r = c.getBoundingClientRect();
     return [((ev.clientX - r.left) / r.width) * c.width, ((ev.clientY - r.top) / r.height) * c.height];
   };
-  const dot = (p) => {
+  const stroke = (p) => {
     const v = state.paintValue;
     ctx.strokeStyle = ctx.fillStyle = `rgb(${v},${v},${v})`;
     ctx.lineWidth = Number($("brush").value);
@@ -321,270 +343,280 @@ function setupPaint() {
       ctx.fill();
     }
     last = p;
+    if (!state.canvasDirty) {
+      state.canvasDirty = true;
+      $("edit-note").textContent = "You drew on the photo. Press Check this photo when you are ready.";
+    }
   };
   c.addEventListener("pointerdown", (e) => {
-    if (!state.session) return toast("Protect a photo first");
     drawing = true;
     last = null;
     c.setPointerCapture(e.pointerId);
-    dot(pos(e));
+    stroke(pos(e));
   });
-  c.addEventListener("pointermove", (e) => drawing && dot(pos(e)));
-  c.addEventListener("pointerup", () => {
-    drawing = false;
-    last = null;
-  });
+  c.addEventListener("pointermove", (e) => drawing && stroke(pos(e)));
+  for (const ev of ["pointerup", "pointercancel"]) {
+    c.addEventListener(ev, () => {
+      drawing = false;
+      last = null;
+    });
+  }
   $("swatches").addEventListener("click", (e) => {
     const b = e.target.closest(".sw");
     if (!b) return;
     state.paintValue = Number(b.dataset.v);
     document.querySelectorAll(".sw").forEach((s) => s.classList.toggle("active", s === b));
   });
-  $("paint-reset").addEventListener("click", () => state.canvasSrc && loadCanvas(state.canvasSrc));
 }
 
-function setGlobalParam() {
-  const spec = GLOBAL_PARAMS[$("global-name").value];
-  const wrap = $("global-param-wrap");
-  if (!spec) {
-    wrap.style.visibility = "hidden";
-    return;
-  }
-  wrap.style.visibility = "visible";
-  const [, min, max, step, def, label] = spec;
-  const s = $("global-param");
-  Object.assign(s, { min, max, step });
-  s.value = def;
-  $("global-param-label").textContent = label;
-  $("global-param-v").textContent = def;
+// Send what was drawn by hand to the server, so that the next edit is applied on top of it.
+async function syncCanvas() {
+  if (!state.canvasDirty) return;
+  await api("/api/attack", { session: state.session, kind: "paint", image: $("canvas").toDataURL("image/png") });
+  state.canvasDirty = false;
 }
 
-async function attack(body) {
-  if (!state.session) throw new Error("Protect a photo first");
-  const r = await api("/api/attack", { session: state.session, seed: Math.floor(Math.random() * 1e6), ...body });
-  $("attacked").src = r.attacked;
-  $("attack-caption").textContent = r.changed_pixels > 0
-    ? `Applied "${r.label}" (${r.changed_pixels.toLocaleString()} pixels edited)`
-    : "Clean untouched photo";
-  $("attack-out").hidden = false;
-  if ($("ai-result-box")) $("ai-result-box").hidden = true;
-  markStepDone(3);
-}
-
-async function verify() {
-  if (!state.session) throw new Error("Protect a photo first");
-  const r = await api("/api/verify", { session: state.session });
-  $("overlay").src = r.overlay;
-  $("dl-overlay").href = r.overlay;
-  $("verify-out").hidden = false;
-  $("verify-note").hidden = true;
-
-  pulseScan("overlay-card");
-
-  const v = $("verdict");
-  v.hidden = false;
-  const ok = r.verdict === "authentic";
-  v.className = "verdict " + (ok ? "ok" : "bad");
-  const pct = fmt((100 * r.blocks_failed) / r.blocks_total, 1);
-
-  if (ok) {
-    v.innerHTML = `Genuine Photo! Zero fake edits found anywhere.<small>Checked all ${r.blocks_total.toLocaleString()} image blocks.</small>`;
-  } else if (r.recovered) {
-    v.innerHTML = `Fake Edit Caught in ${pct}% of the photo — ${fmt(100 * r.restored_fraction, 0)}% healed back!<small>Red highlights the edited area; the fixed image beside it was rebuilt from hidden backups.</small>`;
-  } else {
-    v.innerHTML = `Fake Edit Caught in ${pct}% of the photo (${r.blocks_failed.toLocaleString()} blocks)!<small>Choose "Protect + Auto-Heal" in Step 1 if you also want automatic pixel repair.</small>`;
-  }
-
-  const rf = $("recovered-fig");
-  if (r.recovered) {
-    $("recovered").src = r.recovered;
-    $("dl-recovered").href = r.recovered;
-    $("recovered-caption").textContent = ok
-      ? "Already Clean (No healing needed)"
-      : `${fmt(100 * r.restored_fraction, 0)}% Restored Automatically`;
-    rf.hidden = false;
-    pulseScan("recovered-fig");
-  } else {
-    rf.hidden = true;
-  }
-}
-
-async function classify() {
-  if (!state.session) throw new Error("Protect a photo first");
-  const r = await api("/api/classify", { session: state.session });
-  $("clf-info").textContent = r.ready ? "Top AI matches below:" : r.info;
-  if (!r.ready) return toast("AI Detective is still warming up — try again in a few seconds");
-  $("ai-result-box").hidden = false;
-  $("clf-top-pct").textContent = `${fmt(100 * r.confidence, 1)}% match`;
-  $("clf-top-lbl").textContent = `AI guess: ${r.predicted}`;
-  $("bars").innerHTML = r.probabilities
-    .slice(0, 4)
-    .map(
-      (p, i) => `<div class="bar ${i === 0 ? "best" : ""}"><span>${p.name}</span><div class="track"><div class="fill" style="width:${(100 * p.p).toFixed(1)}%"></div></div><span class="pct">${(100 * p.p).toFixed(1)}%</span></div>`
-    )
-    .join("");
-}
-
-async function inspectBlock(row, col) {
-  state.blockRow = row;
-  state.blockCol = col;
-  const r = await api("/api/block", { session: state.session, row, col });
-  $("block-id").textContent = `(${row}, ${col})`;
-  const t = r.trace;
-  const rows = [
-    ["Pixels", r.pixels.join(", ")],
-    ["AA = floor(S/4 + 0.5)", `${t.sum} -> ${t.aa}`],
-    ["Watermark Wb", t.watermark.join("")],
-  ];
-  $("block-kv").innerHTML = rows.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join("");
-  $("block-circuits").querySelector("tbody").innerHTML = r.circuits
-    .map((c) => `<tr><td>${c.name}</td><td>${c.qubits}</td><td>${c.result}</td></tr>`)
-    .join("");
-  $("neqr").src = r.neqr;
-  $("block-out").hidden = false;
-  $("quantum-details").open = true;
-  $("block-hint").textContent = `Block (${row}, ${col}) simulated live.`;
-}
-
-async function runBlockNisq() {
-  if (!state.session) throw new Error("Protect a photo first");
-  const r = await api("/api/nisq_block", {
-    session: state.session,
-    row: state.blockRow,
-    col: state.blockCol,
-    p2: Number($("nisq-p2").value),
-    t1_us: Number($("nisq-t1").value),
-  });
-  $("nisq-tbl").querySelector("tbody").innerHTML = r.rows
-    .map((row) => `<tr><td>${row.name}</td><td>${row.qubits}</td><td>${row.two_qubit_gates}</td><td>${row.depth}</td><td>${fmt(row.duration_us, 1)}</td><td>${fmt(100 * row.success, 1)}%</td></tr>`)
-    .join("");
-  $("nisq-tbl").hidden = false;
-}
-
-async function loadPaperSummary() {
-  const r = await api("/api/paper");
-  $("paper-families-tbl").querySelector("tbody").innerHTML = r.circuit_families
-    .map((x) => `<tr><td>${x.circuit}</td><td>${x.family}</td><td>${x.qubits}</td><td>${x.cnot_count}</td><td>${x.cnot_level_depth}</td></tr>`)
-    .join("");
-  $("paper-bounds-tbl").querySelector("tbody").innerHTML = r.psnr_bounds
-    .map((x) => `<tr><td>${x.method}</td><td>${fmt(x.mse, 4)}</td><td>${fmt(x.psnr_db, 2)}</td></tr>`)
-    .join("");
-  const w = r.worked;
-  $("paper-worked-note").textContent =
-    `Worked block [[50,60],[48,32]]: AA=${w.aa}, Wb=${w.watermark.join("")}, inverse exact: ${w.unitary_inverse}. Table 9 violations: ${r.table9_violations}/${r.table9.length}.`;
-  $("paper-t9-tbl").querySelector("tbody").innerHTML = r.table9
-    .map((x) => `<tr><td>${x.image}</td><td>${x.fidelity}</td><td>${x.trace_distance}</td><td>${x.purity}</td><td><span class="pill-status ${x.consistent ? "ok" : "bad"}">${x.consistent ? "OK" : "Violates"}</span></td></tr>`)
-    .join("");
-  $("paper-comp-tbl").querySelector("tbody").innerHTML = r.complexity
-    .map((x) => `<tr><td>${x.image}</td><td>${x.n}</td><td>${Number(x.FRQI).toLocaleString()}</td><td>${Number(x.NEQR).toLocaleString()}</td></tr>`)
-    .join("");
-}
-
-function setupTheme() {
-  const root = document.documentElement;
-  let saved = null;
-  try {
-    saved = localStorage.getItem("qwm-theme");
-  } catch (_) {
-    saved = null;
-  }
-  root.dataset.theme = saved === "dark" ? "dark" : "light";
-  const label = () => ($("theme").textContent = root.dataset.theme === "dark" ? "Light Mode" : "Dark Mode");
-  label();
-  $("theme").addEventListener("click", () => {
-    root.dataset.theme = root.dataset.theme === "dark" ? "light" : "dark";
-    label();
-    try {
-      localStorage.setItem("qwm-theme", root.dataset.theme);
-    } catch (_) {
-      /* ignore */
-    }
+async function applyEdit(body, label) {
+  await run("Editing the photo", async () => {
+    await syncCanvas();
+    const r = await api("/api/attack", { session: state.session, seed: Math.floor(Math.random() * 1e6), stack: true, ...body });
+    loadCanvas(r.attacked);
+    $("edit-note").textContent =
+      r.changed_pixels > 0
+        ? `Done: ${label}. ${r.changed_pixels.toLocaleString()} pixels are different now. Add more edits, or check the photo.`
+        : "This edit changed no pixel. Try another one.";
   });
 }
 
-async function openInsideCinema() {
-  const view = $("inside-view");
-  const invite = $("inside-invite");
-  view.hidden = false;
-  if (invite) invite.hidden = true;
-  view.scrollIntoView({ behavior: "smooth", block: "start" });
-  markStepDone(4);
-
-  if (window.InsideSim) {
-    window.InsideSim.open({
-      coverUrl: state.airplaneCover || ($("cover") ? $("cover").src : ""),
-      wmUrl: state.airplaneWm || ($("watermarked") ? $("watermarked").src : ""),
-    });
-  }
+async function removeEdits() {
+  await run("Removing the edits", async () => {
+    await api("/api/attack", { session: state.session, kind: "none" });
+    state.canvasDirty = false;
+    loadCanvas(state.protectedUrl);
+    $("edit-note").textContent = "All edits are removed. This is the clean protected photo again.";
+  });
 }
 
-function closeInsideCinema() {
-  const view = $("inside-view");
-  const invite = $("inside-invite");
-  view.hidden = true;
-  if (invite) invite.hidden = false;
-  if (window.InsideSim) window.InsideSim.close();
+async function checkEdited() {
+  await run("Checking the photo", async () => {
+    await syncCanvas();
+    const r = await api("/api/verify", { session: state.session });
+    const showAi = renderResult($("wiz-result"), r, $("canvas").toDataURL("image/png"), {});
+    showStep("result");
+    if (showAi) loadAiGuess($("wiz-result"), state.session);
+  });
 }
 
-function setupInsideNav() {
-  for (const id of ["show-inside-btn", "nav-inside-btn", "banner-inside-btn"]) {
-    if ($(id)) $(id).addEventListener("click", openInsideCinema);
-  }
-  if ($("back-from-inside")) $("back-from-inside").addEventListener("click", closeInsideCinema);
-  if ($("inside-play")) $("inside-play").addEventListener("click", () => window.InsideSim && window.InsideSim.togglePlay());
-  if ($("inside-prev")) $("inside-prev").addEventListener("click", () => window.InsideSim && window.InsideSim.prev());
-  if ($("inside-next")) $("inside-next").addEventListener("click", () => window.InsideSim && window.InsideSim.next());
-  if ($("inside-replay")) $("inside-replay").addEventListener("click", () => window.InsideSim && window.InsideSim.replay());
-  if ($("inside-speed")) $("inside-speed").addEventListener("click", () => window.InsideSim && window.InsideSim.cycleSpeed());
-  if ($("inside-labels")) $("inside-labels").addEventListener("click", () => window.InsideSim && window.InsideSim.togglePaperLabels());
-  if ($("inside-scrub")) {
-    $("inside-scrub").addEventListener("click", (e) => {
-      const r = $("inside-scrub").getBoundingClientRect();
-      window.InsideSim && window.InsideSim.scrubRatio((e.clientX - r.left) / r.width);
-    });
-  }
-}
+// --------------------------------------------------------------------------- result block (step 4 and "check a photo")
+function renderResult(box, r, checkedUrl, opts) {
+  box.textContent = "";
+  box.appendChild($("tpl-result").content.cloneNode(true));
+  box.dataset.token = String(++state.resultToken);
+  const q = (name) => box.querySelector(`[data-r="${name}"]`);
+  const share = r.blocks_total ? r.blocks_failed / r.blocks_total : 0;
+  const pct = share > 0 && share < 0.001 ? "less than 0.1" : fmt(100 * share, 1);
+  let kind = "bad";
+  let icon = "#i-alert";
+  let title = "";
+  let text = "";
+  let showOverlay = true;
+  let showRecovered = Boolean(r.recovered);
 
-// --------------------------------------------------------------------------- Grounded RAG Assistant
-function appendInlineRich(parent, line) {
-  const parts = line.split(/(\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`)/g);
-  for (const part of parts) {
-    if (!part) continue;
-    if (part.startsWith("**") && part.endsWith("**")) {
-      const b = document.createElement("strong");
-      b.textContent = part.slice(2, -2);
-      parent.appendChild(b);
-    } else if (part.startsWith("*") && part.endsWith("*")) {
-      const em = document.createElement("em");
-      em.textContent = part.slice(1, -1);
-      parent.appendChild(em);
-    } else if (part.startsWith("`") && part.endsWith("`")) {
-      const c = document.createElement("code");
-      c.textContent = part.slice(1, -1);
-      parent.appendChild(c);
+  if (opts.noMatch) {
+    kind = "warn";
+    title = "This photo does not match.";
+    text = "Almost every block failed the check. Either the password or the Photo ID is wrong, or the photo was resized or saved as JPEG, or it was never protected with PhotoShield.";
+    showOverlay = false;
+    showRecovered = false;
+  } else if (r.verdict === "authentic") {
+    kind = "ok";
+    icon = "#i-check";
+    title = "No edit found.";
+    text = `All ${r.blocks_total.toLocaleString()} blocks of this photo passed the check, so the photo is genuine.`;
+    showOverlay = false;
+    showRecovered = false;
+  } else if (share > 0.6) {
+    title = "The whole photo was changed.";
+    text = `${pct}% of its blocks failed the check. This happens when the whole photo is changed, for example by noise, JPEG saving, rotation or resizing. Such a change cannot be repaired, because the hidden backups are damaged too.`;
+    showRecovered = false;
+  } else {
+    title = "An edit was found.";
+    text = `${pct}% of the photo was changed. The changed area is marked in red.`;
+    if (r.recovered) {
+      const rebuilt = fmt(100 * r.restored_fraction, 0);
+      text += rebuilt === "100" ? " All damaged blocks were rebuilt from hidden backups." : ` ${rebuilt}% of the damaged blocks were rebuilt from hidden backups, and the rest were filled in from their surroundings.`;
     } else {
-      parent.appendChild(document.createTextNode(part));
+      text += " This protection type only finds edits; it does not repair them.";
     }
+  }
+
+  q("banner").classList.add(kind);
+  q("icon").setAttribute("href", icon);
+  q("title").textContent = title;
+  q("text").textContent = text;
+  q("checked").src = checkedUrl;
+  q("fig-overlay").hidden = !showOverlay;
+  if (showOverlay) {
+    q("overlay").src = r.overlay;
+    q("dl-overlay").href = r.overlay;
+  }
+  q("fig-recovered").hidden = !showRecovered;
+  if (showRecovered) {
+    q("recovered").src = r.recovered;
+    q("dl-recovered").href = r.recovered;
+  }
+  const shown = 1 + Number(showOverlay) + Number(showRecovered);
+  q("images").classList.toggle("two", shown === 2);
+  q("images").classList.toggle("one", shown === 1);
+  return !opts.noMatch && r.verdict !== "authentic";
+}
+
+async function loadAiGuess(box, session, tries = 0) {
+  const token = box.dataset.token;
+  const ai = box.querySelector('[data-r="ai"]');
+  const line = box.querySelector('[data-r="ai-line"]');
+  const bars = box.querySelector('[data-r="ai-bars"]');
+  if (!ai) return;
+  ai.hidden = false;
+  try {
+    const r = await api("/api/classify", { session });
+    if (box.dataset.token !== token) return; // a newer result replaced this one
+    if (!r.ready) {
+      line.textContent = "The AI is still getting ready. This takes a little while after the app starts.";
+      if (tries < 40) setTimeout(() => box.dataset.token === token && loadAiGuess(box, session, tries + 1), 3000);
+      return;
+    }
+    const name = AI_LABEL[r.predicted] || r.predicted;
+    const sure = fmt(100 * r.confidence, 0);
+    line.textContent = r.is_unknown
+      ? `The AI is not sure. Its closest guess is ${name}, but it is only ${sure}% sure, which is too low to trust.`
+      : `The AI says: ${name} (${sure}% sure).`;
+    bars.textContent = "";
+    r.probabilities.slice(0, 4).forEach((p, i) => {
+      const row = document.createElement("div");
+      row.className = "bar" + (i === 0 ? " best" : "");
+      const label = document.createElement("span");
+      label.textContent = AI_LABEL[p.name] || p.name;
+      const track = document.createElement("div");
+      track.className = "track";
+      const fill = document.createElement("div");
+      fill.className = "fill";
+      fill.style.width = `${(100 * p.p).toFixed(1)}%`;
+      track.appendChild(fill);
+      const pctEl = document.createElement("span");
+      pctEl.className = "pct";
+      pctEl.textContent = `${(100 * p.p).toFixed(0)}%`;
+      row.append(label, track, pctEl);
+      bars.appendChild(row);
+    });
+  } catch (err) {
+    if (box.dataset.token === token) line.textContent = "The AI could not be asked. " + explain(err);
+  }
+}
+
+// --------------------------------------------------------------------------- check a saved photo
+function setCheckFile(file) {
+  state.checkFile = file;
+  $("check-name").textContent = file.name;
+  $("check-drop").classList.add("has-file");
+  $("check-run").disabled = false;
+  $("check-result").textContent = "";
+  $("check-id-row").hidden = true;
+  $("check-id").value = "";
+}
+
+async function runCheck() {
+  const f = state.checkFile;
+  if (!f) return;
+  if (f.size > MAX_UPLOAD) return toast("This file is too large. A protected photo is a small PNG file.");
+  await run("Checking the photo", async () => {
+    const upload = await readAsDataUrl(f);
+    const r = await api("/api/check", { upload, filename: f.name, key: $("check-key").value.trim() || "demo-key", photo_id: $("check-id").value.trim() });
+    if (r.needs_photo_id) {
+      $("check-id-row").hidden = false;
+      $("check-id").focus();
+      toast("This file does not carry its Photo ID. Type the Photo ID and press Check again.");
+      return;
+    }
+    const showAi = renderResult($("check-result"), r, r.checked, { noMatch: !r.matches });
+    if (!r.matches) $("check-id-row").hidden = false;
+    if (showAi) loadAiGuess($("check-result"), r.session);
+  });
+}
+
+// --------------------------------------------------------------------------- how it works: the animation
+async function playAnimation() {
+  if (!window.InsideSim) return;
+  $("inside-view").hidden = false;
+  $("how-play").hidden = true;
+  let cover = state.coverUrl;
+  let wm = state.protectedUrl;
+  if (!cover) {
+    const first = state.meta && state.meta.samples && state.meta.samples[0];
+    try {
+      const r = await api("/api/embed", { image: first ? first.name : "moon", mode: "keyed-opt", key: "demo-key", nonce: "animation" });
+      cover = r.cover;
+      wm = r.watermarked;
+    } catch (_) {
+      /* the animation still runs without the two pictures */
+    }
+  }
+  window.InsideSim.open({ coverUrl: cover, wmUrl: wm });
+}
+
+function stopAnimation() {
+  if (window.InsideSim) window.InsideSim.close();
+  $("inside-view").hidden = true;
+  $("how-play").hidden = false;
+}
+
+function setupAnimation() {
+  const sim = () => window.InsideSim;
+  $("how-play").addEventListener("click", playAnimation);
+  $("inside-play").addEventListener("click", () => sim() && sim().togglePlay());
+  $("inside-prev").addEventListener("click", () => sim() && sim().prev());
+  $("inside-next").addEventListener("click", () => sim() && sim().next());
+  $("inside-replay").addEventListener("click", () => sim() && sim().replay());
+  $("inside-speed").addEventListener("click", () => sim() && sim().cycleSpeed());
+  $("inside-labels").addEventListener("click", () => sim() && sim().togglePaperLabels());
+  $("inside-scrub").addEventListener("click", (e) => {
+    const r = $("inside-scrub").getBoundingClientRect();
+    if (sim()) sim().scrubRatio((e.clientX - r.left) / r.width);
+  });
+}
+
+// --------------------------------------------------------------------------- ask a question
+function appendRich(parent, line) {
+  for (const part of line.split(/(\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`)/g)) {
+    if (!part) continue;
+    let el = null;
+    if (part.startsWith("**") && part.endsWith("**")) {
+      el = document.createElement("strong");
+      el.textContent = part.slice(2, -2);
+    } else if (part.startsWith("*") && part.endsWith("*")) {
+      el = document.createElement("em");
+      el.textContent = part.slice(1, -1);
+    } else if (part.startsWith("`") && part.endsWith("`")) {
+      el = document.createElement("code");
+      el.textContent = part.slice(1, -1);
+    }
+    parent.appendChild(el || document.createTextNode(part));
   }
 }
 
 function appendMsg(role, title, text, sources = [], suggestions = []) {
   const thread = $("ask-messages");
-  const wrap = document.createElement("div");
-  wrap.className = `qa-msg ${role}`;
-  const bubble = document.createElement("div");
-  bubble.className = "qa-bubble";
-
+  const msg = document.createElement("div");
+  msg.className = `msg ${role}`;
   if (title) {
-    const st = document.createElement("span");
-    st.className = "qa-bubble-title";
-    st.textContent = title;
-    bubble.appendChild(st);
+    const t = document.createElement("span");
+    t.className = "msg-title";
+    t.textContent = title;
+    msg.appendChild(t);
   }
-
   let list = null;
-  for (const rawLine of String(text || "").split("\n")) {
-    const line = rawLine.trim();
+  for (const raw of String(text || "").split("\n")) {
+    const line = raw.trim();
     if (!line) {
       list = null;
       continue;
@@ -592,177 +624,270 @@ function appendMsg(role, title, text, sources = [], suggestions = []) {
     if (line.startsWith("• ") || line.startsWith("- ")) {
       if (!list) {
         list = document.createElement("ul");
-        list.className = "qa-list";
-        bubble.appendChild(list);
+        msg.appendChild(list);
       }
       const li = document.createElement("li");
-      appendInlineRich(li, line.slice(2));
+      appendRich(li, line.slice(2));
       list.appendChild(li);
     } else {
       list = null;
       const p = document.createElement("p");
-      appendInlineRich(p, line);
-      bubble.appendChild(p);
+      appendRich(p, line);
+      msg.appendChild(p);
     }
   }
-
   if (sources.length) {
-    const srcRow = document.createElement("div");
-    srcRow.className = "qa-sources";
+    const row = document.createElement("div");
+    row.className = "sources";
     for (const s of sources) {
-      const sp = document.createElement("span");
-      sp.className = "src-tag";
-      sp.textContent = `Source: ${s}`;
-      srcRow.appendChild(sp);
+      const tag = document.createElement("span");
+      tag.className = "src";
+      tag.textContent = `Source: ${s}`;
+      row.appendChild(tag);
     }
-    bubble.appendChild(srcRow);
+    msg.appendChild(row);
   }
-
   if (suggestions.length) {
-    const fRow = document.createElement("div");
-    fRow.className = "qa-followups";
+    const row = document.createElement("div");
+    row.className = "followups";
     for (const q of suggestions.slice(0, 3)) {
       const b = document.createElement("button");
       b.type = "button";
-      b.className = "qa-followup-btn";
+      b.className = "chipbtn";
       b.textContent = q;
-      b.addEventListener("click", () => submitQuestion(q));
-      fRow.appendChild(b);
+      b.addEventListener("click", () => ask(q));
+      row.appendChild(b);
     }
-    bubble.appendChild(fRow);
+    msg.appendChild(row);
   }
-
-  wrap.appendChild(bubble);
-  thread.appendChild(wrap);
-  thread.scrollTop = thread.scrollHeight;
-  return wrap;
+  thread.appendChild(msg);
+  // show the start of a new answer, not its end
+  thread.scrollTop = role === "bot" ? msg.offsetTop - thread.offsetTop - 8 : thread.scrollHeight;
+  return msg;
 }
 
-async function submitQuestion(qText) {
-  const q = (qText || "").trim();
+async function ask(question) {
+  const q = (question || "").trim();
   if (!q) return;
-  markStepDone(5);
   appendMsg("user", "", q);
-  if ($("ask-input")) $("ask-input").value = "";
-
-  const thread = $("ask-messages");
-  const typing = document.createElement("div");
-  typing.className = "qa-msg bot";
-  typing.innerHTML = `<div class="qa-bubble"><div class="typing-dots"><span></span><span></span><span></span></div></div>`;
-  thread.appendChild(typing);
-  thread.scrollTop = thread.scrollHeight;
-
+  $("ask-input").value = "";
+  const waiting = appendMsg("bot", "", "Looking it up.");
   try {
     const r = await api("/api/ask", { question: q, last_topic: state.lastTopic });
-    typing.remove();
+    waiting.remove();
     if (r.topic_id) state.lastTopic = r.topic_id;
     appendMsg("bot", r.title || "", r.answer, r.sources || [], r.suggestions || []);
   } catch (err) {
-    typing.remove();
-    appendMsg("bot", "Connection Issue", err.message);
+    waiting.remove();
+    appendMsg("bot", "Something went wrong", explain(err));
   }
 }
 
-function setupAssistant() {
-  const form = $("ask-form");
-  const chips = $("ask-chips");
-  if (form) {
-    form.addEventListener("submit", (e) => {
-      e.preventDefault();
-      submitQuestion($("ask-input").value);
+// --------------------------------------------------------------------------- research tools
+function labInit() {
+  if (state.lab.ready || !state.meta) return;
+  state.lab.ready = true;
+  const names = state.meta.images.filter((n) => !NO_PEOPLE.has(n));
+  for (const n of names) $("lab-image").add(new Option(n, n));
+  const first = state.meta.samples && state.meta.samples[0];
+  if (first && names.includes(first.name)) $("lab-image").value = first.name;
+  for (const [mode, label] of Object.entries(state.meta.modes)) $("lab-mode").add(new Option(`${mode}: ${label}`, mode));
+  $("lab-mode").value = "keyed";
+}
+
+async function labEmbed() {
+  await run("Embedding", async () => {
+    const r = await api("/api/embed", { image: $("lab-image").value, mode: $("lab-mode").value, key: $("lab-key").value.trim() || "demo-key" });
+    state.lab.session = r.session;
+    $("lab-cover").src = r.cover;
+    $("lab-wm").src = r.watermarked;
+    $("lab-diff").src = r.difference;
+    $("lab-images").hidden = false;
+    $("pickbox").hidden = true;
+    $("block-out").hidden = true;
+    $("block-hint").textContent = "Click a spot on the cover image to send that block through the circuits.";
+    const m = r.metrics;
+    const box = $("lab-metrics");
+    box.textContent = "";
+    box.append(
+      chip("PSNR", `${fmt(m.psnr)} dB`),
+      chip("SSIM", fmt(m.ssim, 4)),
+      chip("MSE", fmt(m.mse, 3)),
+      chip("payload", "2 bits per pixel"),
+      chip("embedding time", `${fmt(m.embed_ms, 1)} ms`),
+      chip("stored bits needed for checking", Number(m.side_information_bits).toLocaleString())
+    );
+  });
+}
+
+function labPickBlock(ev) {
+  if (!state.lab.session) return;
+  const img = $("lab-cover");
+  const rect = img.getBoundingClientRect();
+  const size = 256;
+  const x = Math.floor(((ev.clientX - rect.left) / rect.width) * size);
+  const y = Math.floor(((ev.clientY - rect.top) / rect.height) * size);
+  const row = Math.max(0, Math.min(size / 2 - 1, Math.floor(y / 2)));
+  const col = Math.max(0, Math.min(size / 2 - 1, Math.floor(x / 2)));
+  const scale = rect.width / size;
+  const side = Math.max(10, 2 * scale);
+  const box = $("pickbox");
+  box.style.width = box.style.height = `${side}px`;
+  box.style.left = `${(col * 2 + 1) * scale - side / 2}px`;
+  box.style.top = `${(row * 2 + 1) * scale - side / 2}px`;
+  box.hidden = false;
+  labInspect(row, col);
+}
+
+async function labInspect(row, col) {
+  await run("Running the block through the circuits", async () => {
+    const r = await api("/api/block", { session: state.lab.session, row, col });
+    state.lab.row = row;
+    state.lab.col = col;
+    const t = r.trace;
+    fillRows($("block-kv"), [
+      ["Block (row, column)", `(${row}, ${col})`],
+      ["Pixels", r.pixels.join(", ")],
+      ["In bits", r.binary.join("  ")],
+      ["Sum and rounded average", `${t.sum} and ${t.aa}`],
+      ["Watermark bits", t.watermark.join("")],
+    ]);
+    fillRows(
+      $("block-circuits").querySelector("tbody"),
+      r.circuits.map((c) => [c.name, c.qubits, c.result])
+    );
+    $("neqr").src = r.neqr;
+    $("block-out").hidden = false;
+    $("block-hint").textContent = `Block (${row}, ${col}) was simulated just now.`;
+  });
+}
+
+async function labNoise() {
+  if (!state.lab.session) return toast("Embed a photo first (part 1 on this page).");
+  await run("Running the noise test", async () => {
+    const r = await api("/api/nisq_block", {
+      session: state.lab.session,
+      row: state.lab.row,
+      col: state.lab.col,
+      p2: Number($("nisq-p2").value),
+      t1_us: Number($("nisq-t1").value),
     });
-  }
-  if (chips) {
-    chips.addEventListener("click", (e) => {
-      const btn = e.target.closest(".qa-chip");
-      if (btn && btn.dataset.q) submitQuestion(btn.dataset.q);
-    });
-  }
+    fillRows(
+      $("nisq-tbl").querySelector("tbody"),
+      r.rows.map((x) => [x.name, x.qubits, x.two_qubit_gates, x.depth, fmt(x.duration_us, 1), `${fmt(100 * x.success, 1)}%`])
+    );
+    $("nisq-tbl").hidden = false;
+  });
 }
 
-async function quickTamperAndHeal(attackBody) {
-  await attack(attackBody);
-  await verify();
+async function labPaper() {
+  await run("Computing the tables", async () => {
+    const r = await api("/api/paper");
+    fillRows(
+      $("paper-families-tbl").querySelector("tbody"),
+      r.circuit_families.map((x) => [x.circuit, x.family, x.qubits, x.cnot_count, x.cnot_level_depth])
+    );
+    fillRows(
+      $("paper-bounds-tbl").querySelector("tbody"),
+      r.psnr_bounds.map((x) => [x.method, fmt(x.mse, 4), fmt(x.psnr_db, 2)])
+    );
+    fillRows(
+      $("paper-t9-tbl").querySelector("tbody"),
+      r.table9.map((x) => {
+        const s = document.createElement("span");
+        s.className = "status " + (x.consistent ? "ok" : "bad");
+        s.textContent = x.consistent ? "possible" : "not possible";
+        return [x.image, x.fidelity, x.trace_distance, x.purity, s];
+      })
+    );
+    fillRows(
+      $("paper-comp-tbl").querySelector("tbody"),
+      r.complexity.map((x) => [x.image, x.n, Number(x.FRQI).toLocaleString(), Number(x.NEQR).toLocaleString()])
+    );
+    const w = r.worked;
+    $("paper-worked-note").textContent = `Worked block 50, 60, 48, 32: average ${w.aa}, watermark ${w.watermark.join("")}, the embedding circuit run backwards gives the block back: ${w.unitary_inverse ? "yes" : "no"}. In Table 9, ${r.table9_violations} of ${r.table9.length} rows are not possible.`;
+    $("paper-tables").hidden = false;
+  });
 }
 
-async function runFullDemo() {
-  await embed();
-  await attack({ kind: "local", name: "blackout", fraction: 0.2 });
-  await verify();
-  $("tamper-sec").scrollIntoView({ behavior: "smooth", block: "start" });
+// --------------------------------------------------------------------------- start
+async function init() {
+  const status = $("foot-status");
+  try {
+    state.meta = await api("/api/meta");
+    renderSamples(state.meta.samples || []);
+    status.textContent = "App is running";
+    status.className = "on";
+    if (!$("view-lab").hidden) labInit();
+  } catch (err) {
+    status.textContent = "App is not reachable";
+    status.className = "off";
+    toast(explain(err));
+  }
 }
 
 document.addEventListener("DOMContentLoaded", () => {
-  setupTheme();
-  setupHeroWipe();
-  setupScrollReveals();
-  setupInsideNav();
-  setupAssistant();
-  init();
+  window.addEventListener("hashchange", route);
+  // a file dropped outside an upload box must not replace the page
+  for (const ev of ["dragover", "drop"]) window.addEventListener(ev, (e) => e.preventDefault());
+
+  // step 1
+  setupDrop($("drop"), $("file"), protectFile);
+  // step 2
+  $("p-next").addEventListener("click", enterEdit);
+  $("p-restart").addEventListener("click", () => showStep("choose"));
+  // step 3
   setupPaint();
-
-  $("embed").addEventListener("click", (e) => busy(e.target, embed));
-  $("image").addEventListener("change", () => {
-    document.querySelectorAll(".sample-dot").forEach((b) => b.classList.toggle("active", b.dataset.sample === $("image").value));
-    busy($("embed"), embed);
+  $("local-tools").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-local]");
+    if (b) applyEdit({ kind: "local", name: b.dataset.local, fraction: state.editSize }, LOCAL_LABEL[b.dataset.local]);
   });
-  document.querySelectorAll(".sample-dot").forEach((b) =>
-    b.addEventListener("click", () => {
-      const name = b.dataset.sample;
-      $("upload").value = "";
-      $("image").disabled = false;
-      $("clear-upload").hidden = true;
-      if ([...$("image").options].some((o) => o.value === name)) $("image").value = name;
-      document.querySelectorAll(".sample-dot").forEach((d) => d.classList.toggle("active", d === b));
-      busy($("embed"), embed);
-    })
-  );
+  $("global-tools").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-global]");
+    if (!b) return;
+    const params = b.dataset.param ? { [b.dataset.param]: Number(b.dataset.value) } : {};
+    applyEdit({ kind: "global", name: b.dataset.global, params }, GLOBAL_LABEL[b.dataset.global]);
+  });
+  $("edit-size").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-size]");
+    if (!b) return;
+    state.editSize = Number(b.dataset.size);
+    document.querySelectorAll("#edit-size button").forEach((x) => x.classList.toggle("active", x === b));
+  });
+  $("edit-reset").addEventListener("click", removeEdits);
+  $("edit-check").addEventListener("click", checkEdited);
+  // step 4
+  $("r-again").addEventListener("click", async () => {
+    await run("Getting the clean photo", () => api("/api/attack", { session: state.session, kind: "none" }));
+    if (state.session) enterEdit();
+  });
+  $("r-new").addEventListener("click", resetWizard);
+  $("stepper").addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-step]");
+    if (b && !b.disabled) showStep(b.dataset.step);
+  });
 
-  $("cover").addEventListener("click", pickBlock);
-  document.querySelectorAll(".tab").forEach((tab) =>
-    tab.addEventListener("click", () => {
-      document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", t === tab));
-      document.querySelectorAll(".tabpane").forEach((p) => (p.hidden = p.dataset.pane !== tab.dataset.tab));
-    })
-  );
+  // check a photo
+  setupDrop($("check-drop"), $("check-file"), setCheckFile);
+  $("check-run").addEventListener("click", runCheck);
 
-  $("paint-apply").addEventListener("click", (e) => busy(e.target, () => quickTamperAndHeal({ kind: "paint", image: $("canvas").toDataURL("image/png") })));
-  $("local-frac").addEventListener("input", () => ($("local-frac-v").textContent = Number($("local-frac").value).toFixed(2)));
-  $("local-apply").addEventListener("click", (e) => busy(e.target, () => quickTamperAndHeal({ kind: "local", name: $("local-name").value, fraction: Number($("local-frac").value) })));
-  $("global-name").addEventListener("change", setGlobalParam);
-  $("global-param").addEventListener("input", () => ($("global-param-v").textContent = $("global-param").value));
-  $("global-apply").addEventListener("click", (e) =>
-    busy(e.target, () => {
-      const name = $("global-name").value;
-      const spec = GLOBAL_PARAMS[name];
-      const params = spec ? { [spec[0]]: Number($("global-param").value) } : {};
-      return quickTamperAndHeal({ kind: "global", name, params });
-    })
-  );
-
-  $("quick-blackout").addEventListener("click", (e) => busy(e.target, () => quickTamperAndHeal({ kind: "local", name: "blackout", fraction: 0.2 })));
-  $("quick-splice").addEventListener("click", (e) => busy(e.target, () => quickTamperAndHeal({ kind: "local", name: "lsb_preserving_splice", fraction: 0.2 })));
-  $("none-apply").addEventListener("click", (e) => busy(e.target, () => quickTamperAndHeal({ kind: "none" })));
-  $("verify").addEventListener("click", (e) => busy(e.target, verify));
-  $("classify").addEventListener("click", (e) => busy(e.target, classify));
+  // how it works, ask, research tools
+  setupAnimation();
+  $("ask-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    ask($("ask-input").value);
+  });
+  $("ask-chips").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-q]");
+    if (b) ask(b.dataset.q);
+  });
+  $("lab-run").addEventListener("click", labEmbed);
+  $("lab-cover").addEventListener("click", labPickBlock);
   $("nisq-p2").addEventListener("input", () => ($("nisq-p2-v").textContent = $("nisq-p2").value));
   $("nisq-t1").addEventListener("input", () => ($("nisq-t1-v").textContent = $("nisq-t1").value));
-  $("nisq-run").addEventListener("click", (e) => busy(e.target, runBlockNisq));
-  $("load-paper-tables-btn").addEventListener("click", (e) => busy(e.target, loadPaperSummary));
-  $("run-full").addEventListener("click", (e) => busy(e.target, runFullDemo));
+  $("nisq-run").addEventListener("click", labNoise);
+  $("paper-load").addEventListener("click", labPaper);
 
-  $("upload").addEventListener("change", () => {
-    const hasFile = Boolean($("upload").files[0]);
-    $("image").disabled = hasFile;
-    $("clear-upload").hidden = !hasFile;
-    document.querySelectorAll(".sample-dot").forEach((d) => d.classList.toggle("active", !hasFile && d.dataset.sample === $("image").value));
-    if (hasFile) busy($("embed"), embed);
-  });
-  $("clear-upload").addEventListener("click", () => {
-    $("upload").value = "";
-    $("image").disabled = false;
-    $("clear-upload").hidden = true;
-    document.querySelectorAll(".sample-dot").forEach((d) => d.classList.toggle("active", d.dataset.sample === $("image").value));
-    busy($("embed"), embed);
-  });
+  route();
+  init();
 });

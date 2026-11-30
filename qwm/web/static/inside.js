@@ -1,14 +1,14 @@
 "use strict";
-// Animated step-by-step Airplane Watermarking Simulation.
+// Animated step-by-step watermarking simulation (works for any photo).
 // Focuses strictly on HOW watermarking is done in a very simple visual way.
 
 (function () {
   const SCENE_DUR = 5.6;
   const SCENES = [
     {
-      title: "1. Slice the Airplane Photo Into 2x2 Squares",
+      title: "1. Slice the Photo Into 2x2 Squares",
       ref: "Step 1 · NEQR 2x2 Block Partition",
-      summary: "We split the Airplane photo into tiny 4-pixel squares. Let us zoom onto one square from the airplane wing.",
+      summary: "We split the photo into tiny 4-pixel squares. Let us zoom onto one of these squares.",
     },
     {
       title: "2. Open 2 Empty Secret Slots Inside Each Pixel",
@@ -18,17 +18,17 @@
     {
       title: "3. Build an 8-Bit Secret Watermark Stamp",
       ref: "Step 3 · RPA + D4 Average ⊕ PPB (+ Secret Key)",
-      summary: "We blend the 4 Airplane pixels' average shade, their local pattern, and your secret key into 8 golden watermark pearls.",
+      summary: "We blend the 4 pixels' average shade, their local pattern, and your secret key into 8 golden watermark pearls.",
     },
     {
-      title: "4. Hide 2 Golden Pearls Inside Each Airplane Pixel",
+      title: "4. Hide 2 Golden Pearls Inside Each Pixel",
       ref: "Step 4 · Reversible Watermark Embedding (2 bpp)",
-      summary: "Every pair of golden pearls drops into the 2 tiny secret shelves of Pixel 1, Pixel 2, Pixel 3, and Pixel 4 across the Airplane.",
+      summary: "Every pair of golden pearls drops into the 2 tiny secret shelves of Pixel 1, Pixel 2, Pixel 3, and Pixel 4 across the photo.",
     },
     {
-      title: "5. Tuck Spare Clones & Finish Watermarked Airplane",
+      title: "5. Tuck Spare Clones & Finish the Watermarked Photo",
       ref: "Step 5 · Partner Clones + Original vs Watermarked",
-      summary: "Tiny backup copies also hide safely in opposite sky corners, and the finished Watermarked Airplane looks 98.4%+ identical to the Original!",
+      summary: "Tiny backup copies also hide safely in far-away corners, and the finished watermarked photo looks the same as the original.",
     },
   ];
 
@@ -130,7 +130,7 @@
 
   function drawHeader(ctx, W, idx, sceneP) {
     const sc = SCENES[idx] || SCENES[0];
-    const tag = sim.paperLabels ? `STEP ${idx + 1}/5 · ${sc.ref}` : `WATERMARKING STEP ${idx + 1} OF 5 · AIRPLANE EXAMPLE`;
+    const tag = sim.paperLabels ? `STEP ${idx + 1}/5 · ${sc.ref}` : `WATERMARKING STEP ${idx + 1} OF 5`;
     ctx.fillStyle = C_GOLD;
     ctx.font = "700 11px 'JetBrains Mono', monospace";
     ctx.textAlign = "left";
@@ -183,7 +183,7 @@
     ctx.lineWidth = 2.8;
     rrect(ctx, rx, ry, rs, rs, 6);
     ctx.stroke();
-    pill(ctx, px + 10, py + 10, "Original Airplane", "rgba(12,11,9,0.78)", "#fff");
+    pill(ctx, px + 10, py + 10, "Original photo", "rgba(12,11,9,0.78)", "#fff");
 
     // Connecting dotted rays
     const bx = 408, by = 148, tile = 104;
@@ -237,19 +237,19 @@
     ctx.textAlign = "left";
     ctx.fillStyle = C_GOLD;
     ctx.font = "700 12px 'Inter', sans-serif";
-    ctx.fillText("ONE TINY AIRPLANE PATCH", fx + 20, fy + 34);
+    ctx.fillText("ONE TINY PATCH OF THE PHOTO", fx + 20, fy + 34);
     ctx.fillStyle = C_TEXT;
     ctx.font = "600 14.5px 'Inter', sans-serif";
     ctx.fillText("Just 4 tiny dots at a time!", fx + 20, fy + 68);
     ctx.fillStyle = C_MUTED;
     ctx.font = "400 13px 'Inter', sans-serif";
-    ctx.fillText("Each 256×256 Airplane image has", fx + 20, fy + 104);
+    ctx.fillText("Each 256×256 image has", fx + 20, fy + 104);
     ctx.fillText("16,384 of these 2×2 blocks.", fx + 20, fy + 124);
     ctx.fillText("We lock every single block one", fx + 20, fy + 152);
     ctx.fillText("after another cleanly.", fx + 20, fy + 172);
     if (sim.paperLabels) pill(ctx, fx + 18, fy + 182, "NEQR 10-qubit state |C>", "#26211b", C_GOLD);
 
-    pill(ctx, 44, H - 52, "Every pixel shade (0–255) simply tells how bright that Airplane spot is.", "#191612", C_GOLD);
+    pill(ctx, 44, H - 52, "Every pixel shade (0–255) simply tells how bright that spot of the photo is.", "#191612", C_GOLD);
   }
 
   // ----------------------------------------------------------- STEP 2: Secret 2-Bit Shelf Inside Pixel
@@ -268,7 +268,7 @@
     ctx.textAlign = "left";
     ctx.fillStyle = "#ffffff";
     ctx.font = "700 16px 'Inter', sans-serif";
-    ctx.fillText(`Inside 1 Airplane Pixel (Brightness = ${val})`, cx + 22, cy + 38);
+    ctx.fillText(`Inside 1 Pixel (Brightness = ${val})`, cx + 22, cy + 38);
     ctx.fillStyle = C_MUTED;
     ctx.font = "400 13px 'Inter', sans-serif";
     ctx.fillText("Every pixel is built from 8 switches — the last 2 barely change brightness!", cx + 22, cy + 62);
@@ -350,7 +350,7 @@
 
     // Left 3 friendly input pills
     const inputs = [
-      { title: "1. Airplane Avg Light", sub: `Avg shade = ${sim.data.aa}`, col: C_GOLD, y: 120 },
+      { title: "1. Average Light", sub: `Avg shade = ${sim.data.aa}`, col: C_GOLD, y: 120 },
       { title: "2. Block Pattern Clues", sub: "Shape + texture bits", col: C_SKY, y: 212 },
       { title: "3. Your Secret Key", sub: "Password hash lock", col: C_OK, y: 304 },
     ];
@@ -435,7 +435,7 @@
     ctx.fillText("8-BIT SECRET WATERMARK STAMP", rx + 22, ry + 36);
     ctx.fillStyle = C_MUTED;
     ctx.font = "400 12.5px 'Inter', sans-serif";
-    ctx.fillText("Custom-built just for this Airplane square!", rx + 22, ry + 58);
+    ctx.fillText("Custom-built just for this square!", rx + 22, ry + 58);
 
     for (let i = 0; i < 8; i++) {
       const bit = sim.data.watermark[i];
@@ -458,7 +458,7 @@
     }
 
     if (sim.paperLabels) pill(ctx, 44, H - 52, "Formula: Wb = AA ⊕ PPB (v2 adds SHAKE-256 Toeplitz MAC)", "#191612", C_GOLD);
-    else pill(ctx, 44, H - 52, "Now we have 8 tiny golden proof pearls to tuck back into our 4 Airplane pixels!", "#191612", C_GOLD);
+    else pill(ctx, 44, H - 52, "Now we have 8 tiny golden proof pearls to tuck back into our 4 pixels!", "#191612", C_GOLD);
   }
 
   // ----------------------------------------------------------- STEP 4: Hide 2 Pearls Into Each Airplane Pixel
@@ -471,7 +471,7 @@
     ctx.textAlign = "left";
     ctx.fillStyle = C_GOLD;
     ctx.font = "700 12px 'Inter', sans-serif";
-    ctx.fillText("8 WATERMARK PEARLS FLY INTO THE 4 AIRPLANE PIXELS", 44, 118);
+    ctx.fillText("8 WATERMARK PEARLS FLY INTO THE 4 PIXELS", 44, 118);
 
     // 4 destination pixel boxes along middle
     const cardW = 140, gap = 16;
@@ -541,9 +541,9 @@
     ctx.strokeStyle = C_OK;
     ctx.lineWidth = 2.2;
     ctx.stroke();
-    pill(ctx, ax + 10, ay + 10, "Locking Full Airplane…", "rgba(6,95,70,0.86)", "#fff");
+    pill(ctx, ax + 10, ay + 10, "Locking the full photo…", "rgba(6,95,70,0.86)", "#fff");
 
-    pill(ctx, 44, H - 52, "Repeated cleanly for every 2×2 square so the entire Airplane carries an invisible watermark.", "#191612", C_GOLD);
+    pill(ctx, 44, H - 52, "Repeated cleanly for every 2×2 square so the entire photo carries an invisible watermark.", "#191612", C_GOLD);
   }
 
   // ----------------------------------------------------------- STEP 5: Spare Backups + Final Before/After Sweep
@@ -624,9 +624,9 @@
     ctx.textAlign = "left";
     ctx.fillStyle = C_OK;
     ctx.font = "700 12.5px 'Inter', sans-serif";
-    ctx.fillText("✓ AIRPLANE WATERMARKED!", sx2 + 18, sy2 + 34);
+    ctx.fillText("✓ PHOTO WATERMARKED!", sx2 + 18, sy2 + 34);
     const items = [
-      "Looks 98.4%+ identical",
+      "Looks the same",
       "Every 2×2 block locked",
       "Dual backups tucked away",
       "Ready to catch & heal edits!",
@@ -642,7 +642,7 @@
       ctx.fillText("2 bpp · 16,384 blocks", sx2 + 18, sy2 + 254);
     }
 
-    pill(ctx, 44, H - 52, "Done! Try Step 2 above to cut or draw over this watermarked Airplane and watch it auto-heal!", "#191612", C_OK);
+    pill(ctx, 44, H - 52, "Done! Open Protect a photo, edit a watermarked photo yourself, and watch it heal.", "#191612", C_OK);
   }
 
   function renderFrame() {
