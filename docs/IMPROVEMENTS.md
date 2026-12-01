@@ -354,8 +354,11 @@ magnitude, the top histogram bins and JPEG blockiness
 ## 7. PhotoShield web app (`qwm ui`)
 
 A dependency-free web app (standard-library HTTP server plus vanilla JS) runs
-the real implementation. Since 3.1.0 its first page is a single upload box, and
-the app leads through four steps:
+the real implementation. Since 3.2.0 the same page also runs without a server
+as a [live demo](https://chauhansachin13.github.io/neqr-quantum-watermarking/): the package is loaded into the browser with Pyodide,
+and both builds answer through one dispatcher (`handle_api`), so what the demo
+shows is what the installed app computes. Since 3.1.0 its first page is a
+single upload box, and the app leads through four steps:
 
 * choose a photo (upload one or pick a sample);
 * see the original and the protected photo side by side, and download the

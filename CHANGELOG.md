@@ -1,5 +1,24 @@
 # Changelog
 
+## 3.2.0
+
+PhotoShield now runs anywhere: in the browser with nothing to install, and on Windows, macOS and Linux with one double-click.
+
+- **Live demo: https://chauhansachin13.github.io/neqr-quantum-watermarking/** The same page and the same Python package, without a server. The package is loaded into the page with Pyodide ([`site/worker.js`](site/worker.js)) and answers what the installed app sends to `/api/...`. A photo that is protected or checked there never leaves the browser. Protect, edit, check, repair, the AI guess and the assistant work; the research tab says that it needs the installed app, because it runs Qiskit circuits.
+- **One dispatcher for both builds.** `handle_api()` in [`qwm/web/server.py`](qwm/web/server.py) answers every `/api/...` call; the HTTP handler and the server-free bridge ([`qwm/web/browser.py`](qwm/web/browser.py)) both call it, so the installed app and the live demo cannot drift apart. A missing library is reported in plain words (`501` for the research tools, `503` while the AI part is still loading) instead of a stack trace.
+- **Start files.** `run_photoshield.bat` (Windows), `run_photoshield.command` (macOS) and `run_photoshield.sh` (Linux) set the app up on the first run and start it. The README has a *Run it* section with the three ways to start.
+- **The main path no longer imports Qiskit.** Protecting and checking a photo needs only numpy and OpenCV:
+  - the integer arithmetic of the adder and subtractor moved to [`qwm/arith.py`](qwm/arith.py) (the gate classes still offer it as `ReverseParallelAdder.add` and so on);
+  - SSIM is computed with OpenCV and equals `skimage.metrics.structural_similarity` to 1e-9 (tested on grey, colour and flat inputs);
+  - `qwm.metrics` and `qwm.classifier` load their heavy parts on first use; matplotlib and the assistant are loaded when they are needed.
+  A test runs protect, edit, repair and check with Qiskit, scikit-learn, scipy, scikit-image, matplotlib, pandas and Pillow blocked. The app also starts faster: the server module imports in 0.2 s.
+- **Classifier of the demo.** [`scripts/browser_check.mjs`](scripts/browser_check.mjs) runs the built site under Node with the same Pyodide as the page, trains the attack classifier there (540 pictures, about 10 s) and adds it to the site, so the page loads a model that is guaranteed to fit its scikit-learn.
+- **CI on three systems.** Tests run on Linux (Python 3.10, 3.12, 3.13), Windows and macOS; the start files are run on all three; the live demo is built and run on every push. Two new workflows: [`pages.yml`](.github/workflows/pages.yml) publishes the demo, [`release.yml`](.github/workflows/release.yml) turns a tag into a GitHub release with the wheel.
+- Sample photos: `qwm.data.install_image()` keeps an image that arrives as bytes, `available_offline()` says whether an image loads without the network, and a ready-made copy of a scikit-image sample is used before scikit-image is asked.
+- The assistant answers "how do I run this on Windows?" and "can I try it without installing?".
+- Fixed: `qwm run` asked for the SSIM of a flat list of pixels; it now asks for the PSNR it prints.
+- 8 new tests (219 in all), coverage 88 %.
+
 ## 3.1.0
 
 PhotoShield becomes an upload-first web app that is easy to use on a desktop browser.

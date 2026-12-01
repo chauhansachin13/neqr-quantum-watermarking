@@ -1,10 +1,15 @@
 # NEQR Quantum Image Watermarking with Reversible Quantum Logic
 
 [![CI](https://github.com/chauhansachin13/neqr-quantum-watermarking/actions/workflows/ci.yml/badge.svg)](https://github.com/chauhansachin13/neqr-quantum-watermarking/actions/workflows/ci.yml)
+[![Live demo](https://github.com/chauhansachin13/neqr-quantum-watermarking/actions/workflows/pages.yml/badge.svg)](https://chauhansachin13.github.io/neqr-quantum-watermarking/)
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/)
 [![Qiskit](https://img.shields.io/badge/qiskit-%E2%89%A51.0-6929c4.svg)](https://qiskit.org/)
-[![Version](https://img.shields.io/badge/version-3.0-black.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-3.2-black.svg)](CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+
+**Try it now, nothing to install: [open PhotoShield in your browser](https://chauhansachin13.github.io/neqr-quantum-watermarking/).**
+Protect a photo, edit it like an attacker, and watch the edit being found and
+repaired. Python runs inside the page; your photo is not uploaded anywhere.
 
 A complete, tested implementation of a **simulation-level quantum image
 watermarking framework** built on the **Novel Enhanced Quantum Representation
@@ -55,7 +60,48 @@ The derivations, security argument and full tables are in
 [docs/IMPROVEMENTS.md](docs/IMPROVEMENTS.md). The v1 module-by-module
 description is in [docs/algorithm.md](docs/algorithm.md).
 
-## Installation
+## Run it
+
+There are three ways, from the easiest to the most complete.
+
+**1. In the browser (nothing to install).** Open the
+[live demo](https://chauhansachin13.github.io/neqr-quantum-watermarking/). It is the same app with the same Python code, running
+inside the page. Protecting, editing, checking and repairing a photo, the AI
+guess and the assistant all work there. Only the research tab needs the
+installed app, because it runs real Qiskit circuits.
+
+**2. On your computer with a double-click.** You need
+[Python 3.10 or newer](https://www.python.org/downloads/) (on Windows, tick
+*Add python.exe to PATH* in the installer).
+
+1. On this page press **Code → Download ZIP** and unpack the ZIP.
+2. Double-click the start file in the unpacked folder:
+   **Windows:** `run_photoshield.bat` &nbsp;·&nbsp; **macOS:** `run_photoshield.command` &nbsp;·&nbsp; **Linux:** `./run_photoshield.sh`
+3. The first run sets everything up (a few minutes). Then the browser opens
+   with PhotoShield. Later runs start at once.
+
+On macOS the first double-click may be refused because the file was
+downloaded: right-click the file and choose *Open*.
+
+**3. With pip (any system).**
+
+```bash
+pip install https://github.com/chauhansachin13/neqr-quantum-watermarking/archive/refs/heads/main.zip
+qwm ui
+```
+
+On Windows it is cleanest inside its own environment:
+
+```bat
+py -m venv photoshield
+photoshield\Scripts\python -m pip install https://github.com/chauhansachin13/neqr-quantum-watermarking/archive/refs/heads/main.zip
+photoshield\Scripts\qwm ui
+```
+
+Every push is tested on Windows, macOS and Linux, including the two start
+files (see [CI](.github/workflows/ci.yml)).
+
+## Installation for development
 
 ```bash
 git clone https://github.com/chauhansachin13/neqr-quantum-watermarking.git
@@ -65,9 +111,10 @@ pip install -e ".[dev]"
 ```
 
 Python ≥ 3.10. Tested with Qiskit 2.5 and qiskit-aer 0.17 (any Qiskit ≥ 1.0
-works). The standard grayscale test images (Lena, Baboon, Peppers, Barbara,
-Boat, House, Airplane, ...) are downloaded on first use into `data/images/`.
-The scikit-image samples and synthetic images work offline (`--offline`).
+works). The standard grayscale test images (Baboon, Peppers, Boat, House,
+Airplane, ...) are downloaded on first use into `data/images/`
+(`qwm download-images` fetches them all). The scikit-image samples and
+synthetic images work offline (`--offline`).
 
 ## Quick start
 
@@ -91,7 +138,7 @@ qwm verify wm_dual.png --mode recovery-dual --key "my secret" --nonce img-001 --
 Base scheme and experiments:
 
 ```bash
-qwm embed lena -o wm.png --mode opap --save-watermark wb.npy   # base scheme + OPAP (~46.4 dB)
+qwm embed boat -o wm.png --mode opap --save-watermark wb.npy   # base scheme + OPAP (~46.4 dB)
 qwm extract wm.png --reference wb.npy
 qwm evaluate | attacks | quantum-metrics | classify | resources | draw     # v1 reproduction
 qwm tamper-study | nisq --shallow --thermal | classifier-benchmark | paper-checks
@@ -103,6 +150,17 @@ bash scripts/reproduce_all.sh                                             # ever
 `qwm ui` starts a small web app for a desktop browser. It needs nothing but
 Python: the server is the standard library's HTTP server and the page is plain
 HTML, CSS and JavaScript.
+
+The [live demo](https://chauhansachin13.github.io/neqr-quantum-watermarking/) is the same page without a server. The Python package
+is loaded into the page with [Pyodide](https://pyodide.org) and answers the
+same requests through one shared dispatcher (`handle_api` in
+[`qwm/web/server.py`](qwm/web/server.py), called by the HTTP handler and by
+[`qwm/web/browser.py`](qwm/web/browser.py)), so the two builds cannot drift
+apart. Protecting and checking a photo needs only numpy and OpenCV; a test
+runs these flows with Qiskit, scikit-learn, scipy, scikit-image, matplotlib
+and pandas blocked. The classifier of the demo is trained when the site is
+built, inside the same Pyodide version the page uses
+([`scripts/browser_check.mjs`](scripts/browser_check.mjs)).
 
 | Page | What you do there |
 |---|---|
@@ -466,11 +524,16 @@ qwm/
   nisq.py              v2/v3: heavy-hex compilation, depolarising + ALAP T1/T2 thermal relaxation noise
   paper_checks.py      v2: Fuchs-van de Graaf check of Table 9, PSNR bounds at 2 bpp
   studies.py           v2/v3: tamper / NISQ / thermal / classifier / consistency study runners
+  arith.py             integer reference of the adder and subtractor (no Qiskit; used by watermark/ and gates/)
   metrics/ attacks.py classifier/ resources.py experiments.py cli.py
-  web/                 PhotoShield: stdlib HTTP server + static single-page app (qwm ui / qwm serve)
+  web/                 PhotoShield: stdlib HTTP server + static single-page app (qwm ui / qwm serve);
+                       browser.py is the server-free bridge of the live demo
+site/                  the two files only the live demo needs: backend.js (page side) and worker.js (Python in a web worker)
 docs/                  IMPROVEMENTS.md (v2/v3), algorithm.md (v1), images/
-scripts/               reproduce_all.sh, worked_example.py, train_classifier.py
-tests/                 pytest suite (211 tests)
+scripts/               reproduce_all.sh, worked_example.py, train_classifier.py,
+                       build_site.py and browser_check.mjs (build and test the live demo)
+run_photoshield.*      start files for Windows (.bat), macOS (.command) and Linux (.sh)
+tests/                 pytest suite (219 tests)
 results/               generated tables and figures
 ```
 
@@ -492,6 +555,18 @@ What the tests cover:
 * **Keyed circuits:** compared with the classical scheme.
 * **Studies and tools:** NISQ helpers, tamper metrics, classifier benchmark,
   CLI, and web-server endpoints.
+* **Live demo:** the server-free bridge, the main flows with every heavy
+  library blocked, and the SSIM against scikit-image's.
+
+CI runs all of this on Linux (Python 3.10, 3.12, 3.13), Windows and macOS,
+runs the start files on the three systems, and builds the live demo and runs
+it under Node with the same Pyodide the page uses:
+
+```bash
+python scripts/build_site.py _site
+npm install --no-save pyodide@0.28.3
+node scripts/browser_check.mjs _site --train
+```
 
 ## Reference
 

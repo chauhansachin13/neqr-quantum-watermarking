@@ -18,7 +18,7 @@ def qa():
 def test_first_person_tests_and_project_queries(qa):
     res_tests = qa.ask("what tests u did?")
     assert res_tests["grounded"] is True
-    assert "I built" in res_tests["answer"] and "pytest" in res_tests["answer"] and "202" in res_tests["answer"]
+    assert "I built" in res_tests["answer"] and "pytest" in res_tests["answer"] and "219 pytest tests" in res_tests["answer"]
     assert "i will answer" not in res_tests["answer"].lower()
 
     res_neqr = qa.ask("Why is NEQR used instead of FRQI?")
@@ -78,7 +78,14 @@ def test_api_ask_endpoint():
         )
         with urllib.request.urlopen(req, timeout=10) as r:
             body = json.loads(r.read())
-        assert r.status == 200 and body["grounded"] is True and "202" in body["answer"]
+        assert r.status == 200 and body["grounded"] is True and "219 pytest tests" in body["answer"]
     finally:
         httpd.shutdown()
         httpd.server_close()
+
+
+def test_how_to_run_names_the_live_demo_and_the_start_files(qa):
+    for question in ("How do I run this on my Windows PC?", "Can I try it without installing anything?"):
+        res = qa.ask(question)
+        assert res["grounded"] is True and res["topic_id"] == "how_to_run", (question, res["topic_id"])
+        assert "run_photoshield.bat" in res["answer"] and "github.io" in res["answer"]
