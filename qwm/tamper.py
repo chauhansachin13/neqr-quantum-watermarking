@@ -35,6 +35,16 @@ MANIPULATIONS = (
     "reembed_forgery",
 )
 
+def mark_blocks(img: np.ndarray, failed: np.ndarray, block: int) -> np.ndarray:
+    """RGB copy of a grey image with every failed ``block`` x ``block`` block tinted red."""
+    rgb = np.repeat(img[..., None], 3, axis=-1).astype(np.float64)
+    m = np.kron(failed.astype(np.uint8), np.ones((block, block), np.uint8)).astype(bool)
+    full = np.zeros(img.shape, bool)
+    full[: m.shape[0], : m.shape[1]] = m
+    rgb[full] = 0.45 * rgb[full] + 0.55 * np.array([230.0, 30.0, 30.0])
+    return rgb.astype(np.uint8)
+
+
 PRETTY = {
     "text_overlay": "Text overlay",
     "blackout": "Blackout (object removal)",

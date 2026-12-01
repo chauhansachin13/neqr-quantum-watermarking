@@ -118,7 +118,7 @@ def cmd_embed(args) -> int:
 
 def cmd_verify(args) -> int:
     from qwm.data import load_image_preserve, save_image
-    from qwm.studies import _overlay
+    from qwm.tamper import mark_blocks as _overlay
     from qwm.watermark import extract_image, tamper_map
 
     is_keyed = args.mode in KEYED_MODES
@@ -259,7 +259,7 @@ def cmd_run(args) -> int:
     import pandas as pd
 
     from qwm.data import DATA_DIR, load_image
-    from qwm.metrics.image import quality_report
+    from qwm.metrics.image import psnr, quality_report
     from qwm.paper_checks import check_table9
     from qwm.resources import measure_all_families
     from qwm.secure import (
@@ -297,8 +297,8 @@ def cmd_run(args) -> int:
     attacked, changed = apply_manipulation("blackout", wm_d, np.random.default_rng(7), img, fraction=0.25)
     rec = du.recover(attacked)
     print(
-        f"Dual-partner 8x8 recovery (25% blackout): edited region {quality_report(img[changed], attacked[changed])['psnr']:.2f} dB "
-        f"-> {quality_report(img[changed], rec.recovered[changed])['psnr']:.2f} dB ({100 * rec.restored_fraction:.1f}% restored from codes)"
+        f"Dual-partner 8x8 recovery (25% blackout): edited region {psnr(img[changed], attacked[changed]):.2f} dB "
+        f"-> {psnr(img[changed], rec.recovered[changed]):.2f} dB ({100 * rec.restored_fraction:.1f}% restored from codes)"
     )
 
     print("\n=== 3/4 Quantum Circuit Families & NEQR Superposition ===")

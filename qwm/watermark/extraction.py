@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from qwm.gates.subtractor import ReverseParallelSubtractor
+from qwm.arith import rps_subtract
 from qwm.watermark.generation import BITS_PER_BLOCK
 
 
@@ -29,7 +29,7 @@ def extract_pixel_trace(pixel: int, reference: tuple[int, int] | None = None) ->
     steps, raw, corrected = [], [], []
     for k in range(2):
         x = bits[k + 1] ^ bits[k]
-        d, _ = ReverseParallelSubtractor.subtract(x, bits[k + 1], 1)
+        d, _ = rps_subtract(x, bits[k + 1], 1)
         entry = {"bit": k, "xor_result": x, "rps_result": d}
         out = d
         if reference is not None:

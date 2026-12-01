@@ -38,13 +38,47 @@ def ssim_global(original, distorted, peak: float = 255.0, k1: float = 0.01, k2: 
     return float(num / den)
 
 
-def ssim(original, distorted, peak: float = 255.0) -> float:
-    """Windowed SSIM (7x7 uniform window, standard implementation)."""
-    from skimage.metrics import structural_similarity
+def _ssim_plane(x: np.ndarray, y: np.ndarray, peak: float, win: int, k1: float, k2: float) -> float:
+    import cv2
 
+    flat = x.ndim == 1  # a plain list of pixel values: a 1-D window, as the standard implementation does
+    if flat:
+        x, y = x.reshape(1, -1), y.reshape(1, -1)
+    size = (win, 1) if flat else (win, win)  # OpenCV order: (width, height)
+
+    def box(a: np.ndarray) -> np.ndarray:
+        return cv2.blur(a, size, borderType=cv2.BORDER_REFLECT)
+
+    x, y = np.ascontiguousarray(x), np.ascontiguousarray(y)
+    n = win if flat else win * win
+    cov_norm = n / (n - 1.0)  # sample covariance, as in the standard implementation
+    ux, uy = box(x), box(y)
+    vx = cov_norm * (box(x * x) - ux * ux)
+    vy = cov_norm * (box(y * y) - uy * uy)
+    vxy = cov_norm * (box(x * y) - ux * uy)
+    c1, c2 = (k1 * peak) ** 2, (k2 * peak) ** 2
+    s = ((2 * ux * uy + c1) * (2 * vxy + c2)) / ((ux * ux + uy * uy + c1) * (vx + vy + c2))
+    pad = (win - 1) // 2  # the border, where the window leaves the image, is not counted
+    inner = s[:, pad:-pad] if flat else s[pad:-pad, pad:-pad]
+    return float(inner.mean(dtype=np.float64))
+
+
+def ssim(original, distorted, peak: float = 255.0, win: int = 7, k1: float = 0.01, k2: float = 0.03) -> float:
+    """Windowed SSIM (7x7 uniform window, standard implementation).
+
+    The numbers equal ``skimage.metrics.structural_similarity`` with its default
+    settings (the tests compare the two), but only OpenCV is needed, so the
+    hot path of the app does not have to import scikit-image.  A grey image, a
+    colour image (channels last) or a flat list of pixel values is accepted.
+    """
     x, y = _pair(original, distorted)
-    channel_axis = -1 if x.ndim == 3 else None
-    return float(structural_similarity(x, y, data_range=peak, channel_axis=channel_axis))
+    if x.ndim not in (1, 2, 3):
+        raise ValueError(f"expected a 1-D, 2-D or colour image, got shape {x.shape}")
+    if min(x.shape[: min(x.ndim, 2)]) < win:
+        raise ValueError(f"the image must be at least {win} pixels wide and high for SSIM")
+    if x.ndim == 3:  # colour: the mean over the channels
+        return float(np.mean([_ssim_plane(x[..., c], y[..., c], peak, win, k1, k2) for c in range(x.shape[2])]))
+    return _ssim_plane(x, y, peak, win, k1, k2)
 
 
 def histogram(image, bins: int = 256) -> np.ndarray:

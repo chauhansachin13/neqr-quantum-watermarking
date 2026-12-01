@@ -102,3 +102,34 @@ def test_image_metrics_noiseless(random_image):
     w, _ = embed_image(random_image, mode="lsb")
     m = image_metrics(random_image, w)
     assert m["blocks_evaluated"] == 256 and 0.0 <= m["fidelity"] <= 1.0 and m["purity_ratio"] == 1.0
+
+
+def test_ssim_equals_the_scikit_image_implementation():
+    """The OpenCV-only SSIM must give the numbers of skimage's default settings."""
+    from skimage.metrics import structural_similarity
+
+    from qwm.attacks import apply_attack
+    from qwm.data import load_image
+    from qwm.metrics.image import ssim
+
+    rng = np.random.default_rng(7)
+    pairs = []
+    for name in ("camera", "coins", "gradient"):
+        a = load_image(name, 128)
+        pairs += [(a, a ^ rng.integers(0, 4, a.shape, dtype=np.uint8)), (a, apply_attack(a, "jpeg_compression", seed=1)), (a, a.copy()), (a, 255 - a)]
+    pairs.append((rng.integers(0, 256, (33, 91)).astype(np.uint8), rng.integers(0, 256, (33, 91)).astype(np.uint8)))
+    for a, b in pairs:
+        ref = structural_similarity(a.astype(np.float64), b.astype(np.float64), data_range=255.0)
+        assert abs(ssim(a, b) - float(ref)) < 1e-9
+    a = rng.integers(0, 256, (40, 40, 3)).astype(np.uint8)
+    b = np.clip(a.astype(int) + rng.integers(-9, 9, a.shape), 0, 255).astype(np.uint8)
+    ref = structural_similarity(a.astype(np.float64), b.astype(np.float64), data_range=255.0, channel_axis=-1)
+    assert abs(ssim(a, b) - float(ref)) < 1e-9
+    # a flat list of pixel values (the pixels of an edited region) uses a 1-D window
+    a, b = rng.integers(0, 256, 500).astype(np.uint8), rng.integers(0, 256, 500).astype(np.uint8)
+    ref = structural_similarity(a.astype(np.float64), b.astype(np.float64), data_range=255.0)
+    assert abs(ssim(a, b) - float(ref)) < 1e-9
+    with pytest.raises(ValueError):
+        ssim(np.zeros((4, 4)), np.zeros((4, 4)))
+    with pytest.raises(ValueError):
+        ssim(np.zeros((2, 9, 9, 3)), np.zeros((2, 9, 9, 3)))

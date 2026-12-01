@@ -18,6 +18,7 @@ from __future__ import annotations
 from qiskit import QuantumCircuit
 from qiskit.circuit import Gate
 
+from qwm.arith import rps_subtract
 from qwm.gates.adder import RPALayout
 
 
@@ -81,7 +82,7 @@ class ReverseParallelSubtractor:
     @staticmethod
     def subtract(x: int, y: int, n: int) -> tuple[int, int]:
         """Classical reference: ``(x - y mod 2**n, borrow_out)``."""
-        return (x - y) & ((1 << n) - 1), int(x < y)
+        return rps_subtract(x, y, n)
 
     def simulate(self, x: int, y: int) -> dict[str, int | list[int]]:
         from qwm.simulation import bits_to_int, run_basis

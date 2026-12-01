@@ -113,15 +113,42 @@ def download_standard_images(names=None, dest: Path = DATA_DIR, overwrite: bool 
             raise ValueError(f"unsupported URL scheme: {url}")
         req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})  # noqa: S310
         with urllib.request.urlopen(req, timeout=60) as resp:  # noqa: S310
-            buf = np.frombuffer(resp.read(), dtype=np.uint8)
-        img = cv2.imdecode(buf, cv2.IMREAD_UNCHANGED)
-        if img is None:
-            raise RuntimeError(f"could not decode {url}")
-        if img.ndim == 3:
-            img = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-        cv2.imwrite(str(target), to_gray_u8(img))
-        paths.append(target)
+            paths.append(install_image(name, resp.read(), dest))
     return paths
+
+
+def install_image(name: str, raw: bytes, dest: Path | None = None) -> Path:
+    """Keep an image that arrives as file bytes as ``<name>.png`` (grey) in the image folder.
+
+    Used by the downloader and by the in-browser build of PhotoShield, where the
+    page fetches the file and hands the bytes over.
+    """
+    key = _ALIASES.get(str(name).strip().lower(), str(name).strip().lower())
+    if key not in STANDARD_IMAGES and key not in SKIMAGE_IMAGES:
+        raise KeyError(f"unknown image {name!r}")
+    img = cv2.imdecode(np.frombuffer(raw, dtype=np.uint8), cv2.IMREAD_UNCHANGED)
+    if img is None:
+        raise RuntimeError(f"could not decode the image {name!r}")
+    if img.ndim == 3:
+        img = cv2.cvtColor(img[..., :3], cv2.COLOR_BGR2GRAY)
+    dest = Path(DATA_DIR if dest is None else dest)  # looked up now, so a changed DATA_DIR is honoured
+    dest.mkdir(parents=True, exist_ok=True)
+    target = dest / f"{key}.png"
+    if not cv2.imwrite(str(target), to_gray_u8(img)):
+        raise RuntimeError(f"could not write {target}")
+    return target
+
+
+def available_offline(name: str) -> bool:
+    """True if :func:`load_image` can return this image without the network."""
+    key = _ALIASES.get(str(name).strip().lower(), str(name).strip().lower())
+    if key in SYNTHETIC_IMAGES or (DATA_DIR / f"{key}.png").exists():
+        return True
+    if key in SKIMAGE_IMAGES:
+        import importlib.util
+
+        return importlib.util.find_spec("skimage") is not None
+    return False
 
 
 def load_image(name_or_path: str, size: int | None = 256) -> np.ndarray:
@@ -139,9 +166,13 @@ def load_image(name_or_path: str, size: int | None = 256) -> np.ndarray:
                 download_standard_images([key])
             img = cv2.imread(str(local), cv2.IMREAD_GRAYSCALE)
         elif key in SKIMAGE_IMAGES:
-            import skimage.data as skdata
+            local = DATA_DIR / f"{key}.png"  # a ready-made copy (the in-browser build ships these)
+            if local.exists():
+                img = cv2.imread(str(local), cv2.IMREAD_GRAYSCALE)
+            else:
+                import skimage.data as skdata
 
-            img = to_gray_u8(getattr(skdata, key)())
+                img = to_gray_u8(getattr(skdata, key)())
         elif key in SYNTHETIC_IMAGES:
             img = synthetic_image(key, size or 256)
         else:

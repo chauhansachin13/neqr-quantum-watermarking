@@ -24,6 +24,8 @@ from dataclasses import dataclass
 from qiskit import QuantumCircuit
 from qiskit.circuit import Gate
 
+from qwm.arith import rpa_add, rpa_carries
+
 
 def reversible_half_adder() -> QuantumCircuit:
     """RHA on 4 qubits ``(x, a, y, b)``: ``a <- y``, ``y <- x^y``, ``b <- x&y``."""
@@ -121,20 +123,12 @@ class ReverseParallelAdder:
     @staticmethod
     def add(x: int, y: int, n: int | None = None) -> tuple[int, int]:
         """Classical reference: returns ``(sum mod 2**n, carry_out)``."""
-        if n is None:
-            n = max(x.bit_length(), y.bit_length(), 1)
-        s = x + y
-        return s & ((1 << n) - 1), (s >> n) & 1
+        return rpa_add(x, y, n)
 
     @staticmethod
     def carries(x: int, y: int, n: int) -> list[int]:
         """Classical reference for the carry register ``z_0..z_{n-1}``."""
-        out, c = [], 0
-        for i in range(n):
-            xi, yi = (x >> i) & 1, (y >> i) & 1
-            c = (xi & yi) | ((xi ^ yi) & c)
-            out.append(c)
-        return out
+        return rpa_carries(x, y, n)
 
     def simulate(self, x: int, y: int) -> dict[str, int | list[int]]:
         """Run the circuit on basis inputs and decode the output registers."""

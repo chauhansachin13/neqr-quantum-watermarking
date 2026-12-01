@@ -36,15 +36,10 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-import matplotlib
+import cv2
+import numpy as np
 
-# Request handlers run on worker threads; macOS GUI backends crash when a
-# figure is created off the main thread, so pin the headless Agg backend
-# before anything imports pyplot.
-matplotlib.use("Agg", force=True)
-
-import cv2  # noqa: E402
-import numpy as np  # noqa: E402
+from qwm.tamper import mark_blocks
 
 STATIC = Path(__file__).resolve().parent / "static"
 _MPL_LOCK = threading.Lock()  # matplotlib is not thread-safe
@@ -155,9 +150,7 @@ def amplified_difference(a: np.ndarray, b: np.ndarray, gain: int = 64) -> np.nda
 
 
 def overlay(img: np.ndarray, tamper: np.ndarray, block: int) -> np.ndarray:
-    from qwm.studies import _overlay
-
-    return _overlay(img, tamper, block)
+    return mark_blocks(img, tamper, block)
 
 
 # --------------------------------------------------------------------------- #
@@ -165,13 +158,12 @@ def overlay(img: np.ndarray, tamper: np.ndarray, block: int) -> np.ndarray:
 # --------------------------------------------------------------------------- #
 class DemoApp:
     def __init__(self, prepare_classifier: bool = True) -> None:
-        from qwm.assistant import ProjectAssistant
-
         self.started_at = time.monotonic()
         self.sessions: OrderedDict[str, dict] = OrderedDict()
         self._thumbs: dict[str, bytes] = {}
         self.lock = threading.Lock()
-        self.assistant = ProjectAssistant()
+        self._assistant = None
+        self._assistant_lock = threading.Lock()
         self.classifier = None
         self.classifier_features = "descriptors_v2"
         self.ood_threshold = 0.50
@@ -181,7 +173,25 @@ class DemoApp:
         else:
             self.classifier_info = "classifier disabled"
 
+    @property
+    def assistant(self):
+        """The project assistant, built on first use (it needs scikit-learn; the rest of the app does not)."""
+        if self._assistant is None:
+            from qwm.assistant import ProjectAssistant
+
+            with self._assistant_lock:
+                if self._assistant is None:
+                    self._assistant = ProjectAssistant()
+        return self._assistant
+
     # -- classifier ---------------------------------------------------------
+    def use_classifier(self, classifier, features: str, threshold: float, info: str) -> None:
+        """Install a ready-made attack classifier (the in-browser build ships one)."""
+        self.classifier_features = features
+        self.ood_threshold = float(threshold)
+        self.classifier_info = info
+        self.classifier = classifier
+
     def _prepare_classifier(self) -> None:
         try:
             import joblib
@@ -215,6 +225,11 @@ class DemoApp:
             )
         except Exception as exc:  # pragma: no cover - reported in the UI
             self.classifier_info = f"classifier unavailable: {exc}"
+        finally:
+            try:  # have the assistant ready before the first question
+                _ = self.assistant
+            except Exception:  # noqa: S110 - pragma: no cover - "Ask a question" reports it when used
+                pass
 
     # -- sessions -----------------------------------------------------------
     def _new_session(self, data: dict) -> str:
@@ -251,13 +266,9 @@ class DemoApp:
     # -- sample photos ------------------------------------------------------
     def samples(self) -> list[dict]:
         """Sample photos that load without the network: bundled with scikit-image or already downloaded."""
-        from qwm.data import DATA_DIR, SKIMAGE_IMAGES, STANDARD_IMAGES
+        from qwm.data import available_offline
 
-        return [
-            {"name": name, "label": label}
-            for name, label in SAMPLE_PHOTOS
-            if name in SKIMAGE_IMAGES or (name in STANDARD_IMAGES and (DATA_DIR / f"{name}.png").exists())
-        ]
+        return [{"name": name, "label": label} for name, label in SAMPLE_PHOTOS if available_offline(name)]
 
     def sample_png(self, name: str) -> bytes:
         """Small PNG thumbnail of one sample photo (cached)."""
@@ -280,10 +291,10 @@ class DemoApp:
     def meta(self) -> dict:
         from qwm.attacks import ATTACK_NAMES, DEFAULT_PARAMS
         from qwm.classifier.dataset import PRETTY_NAMES
-        from qwm.data import available_images
+        from qwm.data import available_images, available_offline
         from qwm.tamper import PRETTY
 
-        local = [n for n in available_images(include_standard=False)]
+        local = [n for n in available_images(include_standard=False) if available_offline(n)]
         standard = [p.stem for p in sorted((RESULTS.parent / "data" / "images").glob("*.png"))]
         return {
             "images": standard + [n for n in local if n not in standard],
@@ -536,6 +547,13 @@ class DemoApp:
     def block(self, req: dict) -> dict:
         import io
 
+        import matplotlib
+
+        # Request handlers run on worker threads; macOS GUI backends crash when a
+        # figure is created off the main thread, so pin the headless Agg backend
+        # before pyplot is imported.  (Imported here, not at the top: protecting
+        # and checking photos must not wait for matplotlib.)
+        matplotlib.use("Agg", force=True)
         import matplotlib.pyplot as plt
 
         from qwm.circuits import (
@@ -697,6 +715,73 @@ class DemoApp:
 
 
 # --------------------------------------------------------------------------- #
+# one API call, with or without HTTP
+# --------------------------------------------------------------------------- #
+JSON_TYPE = "application/json"
+POST_ROUTES = ("embed", "attack", "verify", "check", "classify", "block", "nisq_block", "ask")
+#: what the research tools answer when a library they need is missing (Qiskit in the in-browser build)
+NEEDS_INSTALL = "This part runs real Qiskit circuits and needs the installed app"
+#: libraries behind the AI guess and "Ask a question"
+AI_LIBRARIES = ("sklearn", "scipy", "joblib")
+
+
+def health(app: DemoApp) -> dict:
+    from qwm.version import __version__
+
+    with app.lock:
+        n_sessions = len(app.sessions)
+    return {
+        "status": "ok",
+        "version": __version__,
+        "uptime_s": round(time.monotonic() - app.started_at, 2),
+        "active_sessions": n_sessions,
+        "max_sessions": MAX_SESSIONS,
+        "classifier_ready": app.classifier is not None,
+    }
+
+
+def handle_api(app: DemoApp, method: str, path: str, body: dict | None = None) -> tuple[int, dict | bytes, str]:
+    """Answer one ``/api/...`` call: ``(status, payload, content type)``.
+
+    The payload is a dict (sent as JSON) or bytes (a picture).  The HTTP handler
+    and the server-free bridge (:mod:`qwm.web.browser`) both go through here, so
+    the installed app and the in-browser build answer in exactly the same way.
+    """
+    path = path.split("?", 1)[0]
+    try:
+        if method == "GET":
+            if path == "/api/health":
+                return 200, health(app), JSON_TYPE
+            if path == "/api/meta":
+                return 200, app.meta(), JSON_TYPE
+            if path == "/api/resources":
+                return 200, app.resources(), JSON_TYPE
+            if path == "/api/paper":
+                return 200, app.paper_summary(), JSON_TYPE
+            if path.startswith("/api/sample/"):
+                try:
+                    return 200, app.sample_png(path[len("/api/sample/") :].removesuffix(".png")), "image/png"
+                except KeyError:
+                    return 404, b"not found", "text/plain"
+            return 404, {"error": "not found"}, JSON_TYPE
+        name = path[len("/api/") :] if path.startswith("/api/") else ""
+        if method != "POST" or name not in POST_ROUTES:
+            return 404, {"error": "not found"}, JSON_TYPE
+        if not isinstance(body, dict):
+            raise ValueError("expected a JSON object")
+        return 200, getattr(app, name)(body), JSON_TYPE
+    except (KeyError, ValueError) as exc:
+        return 400, {"error": str(exc).strip("'")}, JSON_TYPE
+    except ImportError as exc:
+        missing = (exc.name or "").split(".")[0]
+        if missing in AI_LIBRARIES:  # the in-browser build loads these a little after the page
+            return 503, {"error": "The AI part is still loading. Please try again in a moment.", "loading": True}, JSON_TYPE
+        return 501, {"error": f"{NEEDS_INSTALL} ({missing or exc} is not available here)."}, JSON_TYPE
+    except Exception as exc:  # pragma: no cover - surfaced to the UI
+        return 500, {"error": f"{type(exc).__name__}: {exc}"}, JSON_TYPE
+
+
+# --------------------------------------------------------------------------- #
 # HTTP layer
 # --------------------------------------------------------------------------- #
 CONTENT_TYPES = {
@@ -731,35 +816,16 @@ def make_handler(app: DemoApp):
         def _json(self, status: int, payload) -> None:
             self._send(status, json.dumps(payload, default=float).encode("utf-8"), "application/json")
 
+        def _api(self, method: str, body: dict | None = None) -> None:
+            status, payload, ctype = handle_api(app, method, self.path, body)
+            if isinstance(payload, bytes):
+                return self._send(status, payload, ctype)
+            return self._json(status, payload)
+
         def do_GET(self):  # noqa: N802
             path = self.path.split("?", 1)[0]
-            if path == "/api/health":
-                from qwm.version import __version__
-
-                with app.lock:
-                    n_sessions = len(app.sessions)
-                return self._json(
-                    200,
-                    {
-                        "status": "ok",
-                        "version": __version__,
-                        "uptime_s": round(time.monotonic() - app.started_at, 2),
-                        "active_sessions": n_sessions,
-                        "max_sessions": MAX_SESSIONS,
-                        "classifier_ready": app.classifier is not None,
-                    },
-                )
-            if path == "/api/meta":
-                return self._json(200, app.meta())
-            if path == "/api/resources":
-                return self._json(200, app.resources())
-            if path == "/api/paper":
-                return self._json(200, app.paper_summary())
-            if path.startswith("/api/sample/"):
-                try:
-                    return self._send(200, app.sample_png(path[len("/api/sample/") :].removesuffix(".png")), "image/png")
-                except KeyError:
-                    return self._send(404, b"not found", "text/plain")
+            if path.startswith("/api/"):
+                return self._api("GET")
             if path in ("/", "/index.html"):
                 path = "/index.html"
             target = (STATIC / path.lstrip("/")).resolve()
@@ -768,19 +834,6 @@ def make_handler(app: DemoApp):
             return self._send(200, target.read_bytes(), CONTENT_TYPES.get(target.suffix, "application/octet-stream"))
 
         def do_POST(self):  # noqa: N802
-            routes = {
-                "/api/embed": app.embed,
-                "/api/attack": app.attack,
-                "/api/verify": app.verify,
-                "/api/check": app.check,
-                "/api/classify": app.classify,
-                "/api/block": app.block,
-                "/api/nisq_block": app.nisq_block,
-                "/api/ask": app.ask,
-            }
-            fn = routes.get(self.path)
-            if fn is None:
-                return self._json(404, {"error": "not found"})
             try:
                 length = int(self.headers.get("Content-Length") or 0)
             except ValueError:
@@ -791,13 +844,9 @@ def make_handler(app: DemoApp):
                 return self._json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": "request too large"})
             try:
                 req = json.loads(self.rfile.read(length) or b"{}")
-                if not isinstance(req, dict):
-                    raise ValueError("expected a JSON object")
-                return self._json(200, fn(req))
-            except (KeyError, ValueError) as exc:
-                return self._json(400, {"error": str(exc).strip("'")})
-            except Exception as exc:  # pragma: no cover - surfaced to the UI
-                return self._json(500, {"error": f"{type(exc).__name__}: {exc}"})
+            except ValueError as exc:
+                return self._json(400, {"error": str(exc)})
+            return self._api("POST", req)
 
     return Handler
 

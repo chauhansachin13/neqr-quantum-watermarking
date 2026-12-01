@@ -1,51 +1,48 @@
-"""AI-assisted attack classification with a Random Forest."""
+"""AI-assisted attack classification with a Random Forest.
 
-from qwm.classifier.dataset import (
-    CLASS_LABELS,
-    CLASS_NAMES,
-    PRETTY_NAMES,
-    AttackDataset,
-    build_dataset,
-)
-from qwm.classifier.features import (
-    FEATURE_KINDS,
-    extract_features,
-    image_descriptors,
-    image_descriptors_v2,
-    image_to_feature,
-)
-from qwm.classifier.train import (
-    HYPERPARAMETERS,
-    EvaluationResult,
-    binomial_test_vs_chance,
-    confidence_interval,
-    cross_validate,
-    evaluate,
-    make_classifier,
-    plot_confusion_matrix,
-    run_experiment,
-    split_dataset,
-)
+The names below are loaded on first use.  The class names and the dataset
+builder need only numpy and OpenCV; training and evaluation need scikit-learn
+and scipy.  Loading lazily keeps the app's main path (and the in-browser
+build) free of the heavy libraries until the AI guess is asked for.
+"""
 
-__all__ = [
-    "CLASS_LABELS",
-    "CLASS_NAMES",
-    "PRETTY_NAMES",
-    "HYPERPARAMETERS",
-    "AttackDataset",
-    "EvaluationResult",
-    "binomial_test_vs_chance",
-    "build_dataset",
-    "confidence_interval",
-    "cross_validate",
-    "evaluate",
-    "FEATURE_KINDS",
-    "extract_features",
-    "image_descriptors",
-    "image_descriptors_v2",
-    "image_to_feature",
-    "make_classifier",
-    "plot_confusion_matrix",
-    "run_experiment",
-    "split_dataset",
-]
+from __future__ import annotations
+
+import importlib
+
+_HOME = {
+    "CLASS_LABELS": "dataset",
+    "CLASS_NAMES": "dataset",
+    "PRETTY_NAMES": "dataset",
+    "AttackDataset": "dataset",
+    "build_dataset": "dataset",
+    "FEATURE_KINDS": "features",
+    "extract_features": "features",
+    "image_descriptors": "features",
+    "image_descriptors_v2": "features",
+    "image_to_feature": "features",
+    "HYPERPARAMETERS": "train",
+    "EvaluationResult": "train",
+    "binomial_test_vs_chance": "train",
+    "confidence_interval": "train",
+    "cross_validate": "train",
+    "evaluate": "train",
+    "make_classifier": "train",
+    "plot_confusion_matrix": "train",
+    "run_experiment": "train",
+    "split_dataset": "train",
+}
+
+__all__ = sorted(_HOME)
+
+
+def __getattr__(name: str):
+    if name in _HOME:
+        value = getattr(importlib.import_module(f"qwm.classifier.{_HOME[name]}"), name)
+        globals()[name] = value
+        return value
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __dir__():
+    return sorted(list(globals()) + list(_HOME))

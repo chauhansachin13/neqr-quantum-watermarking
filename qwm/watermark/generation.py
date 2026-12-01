@@ -30,7 +30,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from qwm.gates.adder import ReverseParallelAdder
+from qwm.arith import rpa_add, rpa_carries
 
 BLOCK = 2
 BITS_PER_BLOCK = 8
@@ -52,8 +52,8 @@ def nibbles(pixel: int) -> tuple[int, int]:
 def pixel_position_bits(pixel: int) -> tuple[int, int]:
     """``(PPB_1, PPB_2)`` of a single pixel (classical reference)."""
     low, high = nibbles(pixel)
-    s, _ = ReverseParallelAdder.add(low, high, 4)
-    carries = ReverseParallelAdder.carries(low, high, 4)
+    s, _ = rpa_add(low, high, 4)
+    carries = rpa_carries(low, high, 4)
     p_carry = parity(carries)
     p_sum = parity((s >> k) & 1 for k in range(4))
     return p_carry, p_sum ^ p_carry

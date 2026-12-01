@@ -17,8 +17,6 @@ from __future__ import annotations
 
 import cv2
 import numpy as np
-from scipy import stats
-from scipy.fft import dctn
 
 FEATURE_KINDS = ("pixels", "descriptors", "descriptors_v2")
 
@@ -66,6 +64,8 @@ def _blockiness(img: np.ndarray, block: int = 8) -> list[float]:
 
 def image_descriptors(image: np.ndarray, size: int = 256) -> np.ndarray:
     """Distortion-sensitive descriptor vector (``"descriptors"`` representation)."""
+    from scipy import stats
+
     img = np.asarray(image)
     if img.ndim != 2:
         raise ValueError("expected a 2-D grayscale image")
@@ -136,6 +136,9 @@ def descriptor_names() -> list[str]:
 
 def image_descriptors_v2(image: np.ndarray, size: int = 256) -> np.ndarray:
     """Extended 162-d multi-domain forensic descriptor vector (``"descriptors_v2"``)."""
+    from scipy import stats
+    from scipy.fft import dctn
+
     img = np.asarray(image)
     if img.ndim != 2:
         raise ValueError("expected a 2-D grayscale image")

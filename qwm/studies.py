@@ -25,6 +25,7 @@ import pandas as pd
 
 from qwm.data import default_image_set, load_image
 from qwm.metrics.image import psnr
+from qwm.tamper import mark_blocks
 
 SCHEME_LABELS = {
     "base": "Base scheme (needs reference bits)",
@@ -152,13 +153,7 @@ def scheme_quality(covers: dict[str, np.ndarray], key: str = "study-secret-key")
     return pd.DataFrame(rows)
 
 
-def _overlay(img: np.ndarray, pred: np.ndarray, block: int) -> np.ndarray:
-    rgb = np.repeat(img[..., None], 3, axis=-1).astype(np.float64)
-    m = np.kron(pred.astype(np.uint8), np.ones((block, block), np.uint8)).astype(bool)
-    full = np.zeros(img.shape, bool)
-    full[: m.shape[0], : m.shape[1]] = m
-    rgb[full] = 0.45 * rgb[full] + 0.55 * np.array([230.0, 30.0, 30.0])
-    return rgb.astype(np.uint8)
+_overlay = mark_blocks  # kept under its old name for the plots below
 
 
 def _plot_tamper_gallery(cover: np.ndarray, gallery: dict, path: Path) -> None:
