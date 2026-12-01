@@ -8,6 +8,10 @@
 
 const $ = (id) => document.getElementById(id);
 
+// The installed app talks to its own local server.  The in-browser build (the live demo) runs the
+// same Python inside the page and offers it as window.PhotoShieldBackend (see site/backend.js).
+const BACKEND = window.PhotoShieldBackend || null;
+
 const ROUTES = ["protect", "check", "how", "ask", "lab"];
 const STEPS = ["choose", "protected", "edit", "result"];
 const MAX_UPLOAD = 8 * 1024 * 1024;
@@ -75,15 +79,30 @@ function toast(msg) {
 }
 
 async function api(path, body) {
+  if (BACKEND) return BACKEND.call(path, body);
   const opts = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
-  const res = await fetch(path, opts);
+  const res = await fetch(path.replace(/^\//, ""), opts); // relative, so the app also works below a sub-path
   const data = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
-  if (!res.ok || data.error) throw new Error(data.error || `HTTP ${res.status}`);
+  if (!res.ok || data.error) {
+    const err = new Error(data.error || `HTTP ${res.status}`);
+    err.loading = Boolean(data.loading);
+    throw err;
+  }
   return data;
+}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// Address of a sample thumbnail: a server URL, or a picture made by the in-page backend.
+async function sampleSrc(name) {
+  const path = `/api/sample/${encodeURIComponent(name)}.png`;
+  if (!BACKEND) return path.slice(1);
+  return URL.createObjectURL(new Blob([await BACKEND.bytes(path)], { type: "image/png" }));
 }
 
 function explain(err) {
   const m = String((err && err.message) || err);
+  if (err && err.loading) return "This part is still loading in your browser. Please try again in a moment.";
   if (/expired session/.test(m)) {
     resetWizard();
     return "This photo is no longer in memory, because the app was restarted. Please choose the photo again.";
@@ -97,9 +116,13 @@ function explain(err) {
 
 // Show the "working" box while fn runs; errors become a plain message.
 async function run(text, fn) {
-  $("busy-text").textContent = text;
   $("busy").hidden = false;
   try {
+    if (BACKEND && !BACKEND.isReady()) {
+      $("busy-text").textContent = "Getting PhotoShield ready. This takes a little while the first time.";
+      await BACKEND.ready;
+    }
+    $("busy-text").textContent = text;
     return await fn();
   } catch (err) {
     toast(explain(err));
@@ -241,8 +264,8 @@ function renderSamples(samples) {
     b.className = "sample";
     const img = document.createElement("img");
     img.alt = "";
-    img.src = `/api/sample/${encodeURIComponent(s.name)}.png`;
     img.onerror = () => b.remove();
+    sampleSrc(s.name).then((src) => (img.src = src), () => b.remove());
     const label = document.createElement("span");
     label.textContent = s.label;
     b.append(img, label);
@@ -673,7 +696,18 @@ async function ask(question) {
   $("ask-input").value = "";
   const waiting = appendMsg("bot", "", "Looking it up.");
   try {
-    const r = await api("/api/ask", { question: q, last_topic: state.lastTopic });
+    let r;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        r = await api("/api/ask", { question: q, last_topic: state.lastTopic });
+        break;
+      } catch (err) {
+        // the in-browser build loads the assistant a little after the page
+        if (!(err.loading && attempt < 60)) throw err;
+        waiting.querySelector("p").textContent = "The assistant is still loading in your browser. One moment.";
+        await sleep(2500);
+      }
+    }
     waiting.remove();
     if (r.topic_id) state.lastTopic = r.topic_id;
     appendMsg("bot", r.title || "", r.answer, r.sources || [], r.suggestions || []);
@@ -811,16 +845,36 @@ async function labPaper() {
 }
 
 // --------------------------------------------------------------------------- start
+// The in-browser build: a loading bar while Python arrives, and a note on the research tab.
+function setupBrowserBuild() {
+  document.documentElement.classList.add("in-browser");
+  $("lab-install-note").hidden = false;
+  const boot = $("boot");
+  boot.hidden = false;
+  BACKEND.on((m) => {
+    if (m.type === "progress") $("boot-text").textContent = `${m.text}. Nothing is uploaded: your photos stay on this computer.`;
+    if (m.type === "ready") boot.hidden = true;
+    if (m.type === "samples") api("/api/meta").then((meta) => renderSamples((state.meta = meta).samples || []), () => {});
+    if (m.type === "error") {
+      boot.hidden = false;
+      boot.classList.add("failed");
+      $("boot-title").textContent = "PhotoShield could not start in this browser.";
+      $("boot-text").textContent = `${m.text} Please reload the page, or use a current version of Chrome, Edge or Firefox.`;
+    }
+  });
+}
+
 async function init() {
   const status = $("foot-status");
+  if (BACKEND) setupBrowserBuild();
   try {
     state.meta = await api("/api/meta");
     renderSamples(state.meta.samples || []);
-    status.textContent = "App is running";
+    status.textContent = BACKEND ? "Running in your browser" : "App is running";
     status.className = "on";
     if (!$("view-lab").hidden) labInit();
   } catch (err) {
-    status.textContent = "App is not reachable";
+    status.textContent = BACKEND ? "Could not start" : "App is not reachable";
     status.className = "off";
     toast(explain(err));
   }

@@ -1,0 +1,50 @@
+name: Release
+
+# Pushing a tag such as v3.2.0 builds the package and publishes a GitHub release
+# with the wheel, the source archive and the notes of that version from CHANGELOG.md.
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build the wheel and the source archive
+        run: |
+          python -m pip install --upgrade pip build
+          python -m build
+          python - <<'PY'
+          import glob, zipfile
+          wheel = glob.glob("dist/*.whl")[0]
+          names = zipfile.ZipFile(wheel).namelist()
+          assert "qwm/web/static/index.html" in names and "qwm/web/browser.py" in names, "the wheel is incomplete"
+          print("wheel ok:", wheel)
+          PY
+      - name: The tag must match the package version
+        run: |
+          version="$(python -c "import re; print(re.search(r'\"(.+?)\"', open('qwm/version.py').read()).group(1))")"
+          test "v$version" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME does not match version $version"; exit 1; }
+      - name: Release notes from the changelog
+        run: |
+          python - <<'PY'
+          import os, re
+          version = os.environ["GITHUB_REF_NAME"].lstrip("v")
+          text = open("CHANGELOG.md", encoding="utf-8").read()
+          m = re.search(rf"^## \[?{re.escape(version)}\]?.*?\n(.*?)(?=^## |\Z)", text, re.S | re.M)
+          notes = m.group(1).strip() if m else f"Release {version}."
+          notes += "\n\n**Try it without installing:** https://chauhansachin13.github.io/neqr-quantum-watermarking/\n"
+          open("notes.md", "w", encoding="utf-8").write(notes + "\n")
+          PY
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --notes-file notes.md

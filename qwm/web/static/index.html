@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=1200">
   <title>PhotoShield - NEQR Quantum Watermarking</title>
-  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <!-- one line-icon set, used everywhere -->
@@ -42,6 +42,17 @@
       </nav>
     </div>
   </header>
+
+  <!-- shown only by the in-browser build, while Python is loading into the page -->
+  <div id="boot" class="boot" role="status" hidden>
+    <div class="boot-in">
+      <span class="spinner" id="boot-spin" aria-hidden="true"></span>
+      <div>
+        <strong id="boot-title">Getting PhotoShield ready in your browser</strong>
+        <span id="boot-text">This takes a little while the first time. Nothing is uploaded: your photos stay on this computer.</span>
+      </div>
+    </div>
+  </div>
 
   <main class="page">
     <!-- ============================== PROTECT (the main flow) ============================== -->
@@ -295,6 +306,14 @@
       <h1>Research tools</h1>
       <p class="lead">The numbers behind the app: all seven embedding modes, one block through the quantum circuits, a noise test, and the checks of the base paper.</p>
 
+      <div class="notice info" id="lab-install-note" hidden>
+        <svg class="ic"><use href="#i-info"/></svg>
+        <div>
+          <strong>Parts 2 to 4 need the installed app.</strong>
+          <span>They run real Qiskit circuits, which a web page cannot do. Install PhotoShield on your computer (see the project page, &ldquo;Run it on your computer&rdquo;) and open this tab there. Part 1 works here.</span>
+        </div>
+      </div>
+
       <div class="panel">
         <h2>1. Embed with any mode</h2>
         <div class="form-row">
@@ -311,7 +330,7 @@
         </div>
       </div>
 
-      <div class="panel">
+      <div class="panel" data-needs-install>
         <h2>2. One 2 &times; 2 block through the circuits</h2>
         <p class="hint" id="block-hint">Embed a photo above, then click a spot on the cover image.</p>
         <div id="block-out" hidden>
@@ -321,7 +340,7 @@
         </div>
       </div>
 
-      <div class="panel">
+      <div class="panel" data-needs-install>
         <h2>3. Noise test of the chosen block</h2>
         <div class="form-row">
           <label class="field">Two-qubit gate error <input type="range" id="nisq-p2" min="0" max="0.005" step="0.0005" value="0.0005"><span id="nisq-p2-v">0.0005</span></label>
@@ -331,7 +350,7 @@
         <table class="tbl" id="nisq-tbl" hidden><thead><tr><th>Circuit</th><th>Qubits</th><th>Two-qubit gates</th><th>Depth</th><th>Duration (&mu;s)</th><th>Fully correct</th></tr></thead><tbody></tbody></table>
       </div>
 
-      <div class="panel">
+      <div class="panel" data-needs-install>
         <div class="row-between">
           <h2>4. Checks of the base paper</h2>
           <button class="btn" id="paper-load" type="button">Load the tables</button>
@@ -355,7 +374,7 @@
     <div class="foot-in">
       <span>PhotoShield is the demo app of the NEQR Quantum Watermarking project.</span>
       <span class="foot-links">
-        <a href="/research-base-paper.pdf" target="_blank" rel="noopener noreferrer">Base paper (PDF)</a>
+        <a href="research-base-paper.pdf" target="_blank" rel="noopener noreferrer">Base paper (PDF)</a>
         <a href="https://doi.org/10.1016/j.array.2026.101035" target="_blank" rel="noopener noreferrer">Journal page</a>
         <a href="https://github.com/chauhansachin13/neqr-quantum-watermarking" target="_blank" rel="noopener noreferrer">Source code</a>
         <span id="foot-status">Connecting</span>
@@ -385,7 +404,7 @@
   <div id="busy" class="busy" hidden><div class="busy-box"><span class="spinner" aria-hidden="true"></span><span id="busy-text">Working</span></div></div>
   <div id="toast" class="toast" role="alert" hidden></div>
 
-  <script src="/inside.js"></script>
-  <script src="/app.js"></script>
+  <script src="inside.js"></script>
+  <script src="app.js"></script>
 </body>
 </html>

@@ -29,3 +29,9 @@ results/**/*.joblib
 
 # regenerable bulk outputs
 results/watermarked/
+
+# in-browser build (scripts/build_site.py) and its tools
+_site/
+_site.train/
+node_modules/
+package-lock.json

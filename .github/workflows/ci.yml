@@ -5,12 +5,26 @@ on:
     branches: [main]
   pull_request:
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
-    runs-on: ubuntu-latest
+    name: tests (${{ matrix.os }}, Python ${{ matrix.python-version }})
+    runs-on: ${{ matrix.os }}
     strategy:
+      fail-fast: false
       matrix:
-        python-version: ["3.10", "3.12"]
+        include:
+          - { os: ubuntu-latest, python-version: "3.10" }
+          - { os: ubuntu-latest, python-version: "3.12" }
+          - { os: ubuntu-latest, python-version: "3.13" }
+          - { os: windows-latest, python-version: "3.12" }
+          - { os: macos-latest, python-version: "3.12" }
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -29,16 +43,71 @@ jobs:
         run: pytest --cov=qwm --cov-fail-under=85 -q
       - name: Verify wheel package build
         run: |
-          python -m pip wheel . --no-deps --no-build-isolation -w /tmp/dist
-          python -c "import glob, zipfile; z = zipfile.ZipFile(glob.glob('/tmp/dist/*.whl')[0]); assert 'qwm/web/static/index.html' in z.namelist(), 'missing web assets'"
+          python -m pip wheel . --no-deps --no-build-isolation -w _ci/dist
+          python -c "import glob, zipfile; z = zipfile.ZipFile(glob.glob('_ci/dist/*.whl')[0]); assert 'qwm/web/static/index.html' in z.namelist(), 'missing web assets'"
       - name: Smoke-run the CLI and health check
         run: |
           qwm demo
           qwm run --size 32
-          qwm resources --out /tmp/qwm
-          qwm evaluate --images camera,coins --size 64 --out /tmp/qwm
-          qwm paper-checks --out /tmp/qwm/checks
-          qwm embed camera --mode keyed --key ci-key --nonce ci -o /tmp/qwm/keyed.png
-          qwm verify /tmp/qwm/keyed.png --mode keyed --key ci-key --nonce ci
-          qwm tamper-study --images camera,coins,moon --repeats 1 --out /tmp/qwm/tamper
+          qwm resources --out _ci/qwm
+          qwm evaluate --images camera,coins --size 64 --out _ci/qwm
+          qwm paper-checks --out _ci/qwm/checks
+          qwm embed camera --mode keyed --key ci-key --nonce ci -o _ci/qwm/keyed.png
+          qwm verify _ci/qwm/keyed.png --mode keyed --key ci-key --nonce ci
+          qwm tamper-study --images camera,coins,moon --repeats 1 --out _ci/qwm/tamper
           python -c "import json, threading, urllib.request; from qwm.web.server import make_server; h,_=make_server('127.0.0.1',0,prepare_classifier=False); t=threading.Thread(target=h.serve_forever,daemon=True); t.start(); r=json.loads(urllib.request.urlopen(f'http://127.0.0.1:{h.server_address[1]}/api/health').read()); h.shutdown(); assert r['status']=='ok' and r['version']"
+
+  launcher:
+    name: one-click start (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      # the script a user double-clicks: first run installs everything, second run must start at once
+      - name: run_photoshield.bat (first and second run)
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: |
+          set PHOTOSHIELD_CHECK=1
+          call run_photoshield.bat
+          if errorlevel 1 exit /b 1
+          call run_photoshield.bat
+          if errorlevel 1 exit /b 1
+      - name: run_photoshield.command (first and second run)
+        if: runner.os != 'Windows'
+        run: |
+          PHOTOSHIELD_CHECK=1 ./run_photoshield.command
+          PHOTOSHIELD_CHECK=1 ./run_photoshield.command
+
+  browser:
+    name: in-browser build (live demo)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Build the site
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e .
+          python scripts/build_site.py _site
+      - name: Run it under the same Python-in-the-browser runtime and train the classifier
+        run: |
+          npm install --no-save --no-audit --no-fund "pyodide@$(python -c "import json; print(json.load(open('_site/build.json'))['pyodide'])")"
+          node scripts/browser_check.mjs _site --train
+      - uses: actions/upload-artifact@v4
+        with:
+          name: photoshield-site
+          path: _site
+          retention-days: 7
