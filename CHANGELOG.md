@@ -15,6 +15,7 @@ PhotoShield now runs anywhere: in the browser with nothing to install, and on Wi
 - **Classifier of the demo.** [`scripts/browser_check.mjs`](scripts/browser_check.mjs) runs the built site under Node with the same Pyodide as the page, trains the attack classifier there (540 pictures, about 10 s) and adds it to the site, so the page loads a model that is guaranteed to fit its scikit-learn.
 - **CI on three systems.** Tests run on Linux (Python 3.10, 3.12, 3.13), Windows and macOS; the start files are run on all three; the live demo is built and run on every push. Two new workflows: [`pages.yml`](.github/workflows/pages.yml) publishes the demo, [`release.yml`](.github/workflows/release.yml) turns a tag into a GitHub release with the wheel.
 - Sample photos: `qwm.data.install_image()` keeps an image that arrives as bytes, `available_offline()` says whether an image loads without the network, and a ready-made copy of a scikit-image sample is used before scikit-image is asked.
+- A photo can be pasted with Ctrl+V on the first page and on *Check a photo*.
 - The assistant answers "how do I run this on Windows?" and "can I try it without installing?".
 - Fixed: `qwm run` asked for the SSIM of a flat list of pixels; it now asks for the PSNR it prints.
 - 8 new tests (219 in all), coverage 88 %.

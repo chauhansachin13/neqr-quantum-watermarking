@@ -887,6 +887,19 @@ document.addEventListener("DOMContentLoaded", () => {
 
   // step 1
   setupDrop($("drop"), $("file"), protectFile);
+  // a photo copied elsewhere (a screenshot, a picture from a web page) can be pasted with Ctrl+V
+  document.addEventListener("paste", (e) => {
+    const item = [...((e.clipboardData && e.clipboardData.items) || [])].find((i) => i.kind === "file" && i.type.startsWith("image/"));
+    const file = item && item.getAsFile();
+    if (!file) return;
+    if (!$("view-check").hidden) {
+      e.preventDefault();
+      setCheckFile(new File([file], file.name || "pasted.png", { type: file.type }));
+    } else if (!$("view-protect").hidden && !$("step-choose").hidden) {
+      e.preventDefault();
+      protectFile(file);
+    }
+  });
   // step 2
   $("p-next").addEventListener("click", enterEdit);
   $("p-restart").addEventListener("click", () => showStep("choose"));
