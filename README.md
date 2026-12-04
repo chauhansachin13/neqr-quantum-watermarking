@@ -98,8 +98,8 @@ photoshield\Scripts\python -m pip install https://github.com/chauhansachin13/neq
 photoshield\Scripts\qwm ui
 ```
 
-Every push is tested on Windows, macOS and Linux, including the two start
-files (see [CI](.github/workflows/ci.yml)).
+Every push is tested on Windows, macOS and Linux, and the start files are
+run on all three (see [CI](.github/workflows/ci.yml)).
 
 ## Installation for development
 
