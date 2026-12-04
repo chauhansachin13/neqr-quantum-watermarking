@@ -1,0 +1,48 @@
+cff-version: 1.2.0
+title: "PhotoShield / NEQR Quantum Image Watermarking with Reversible Quantum Logic"
+message: "If you use this software, please cite it, and also cite the base paper listed under references."
+type: software
+authors:
+  - family-names: Chauhan
+    given-names: Sachin
+    affiliation: "National Institute of Technology Warangal"
+repository-code: "https://github.com/chauhansachin13/neqr-quantum-watermarking"
+url: "https://chauhansachin13.github.io/neqr-quantum-watermarking/"
+abstract: >-
+  A tested simulation-level implementation and extension of quantum image
+  watermarking with the Novel Enhanced Quantum Representation (NEQR) and
+  reversible quantum arithmetic (RPA, RPS, D4, QE), with a keyed blind
+  watermark, dual-partner self-recovery, hardware-efficient circuits, a NISQ
+  feasibility study and an AI-assisted attack classifier. Everything runs on
+  classical hardware; no quantum advantage is claimed.
+keywords:
+  - quantum image watermarking
+  - NEQR
+  - reversible logic
+  - Qiskit
+  - tamper detection
+  - self-recovery
+  - image forensics
+license: MIT
+version: 3.2.0
+date-released: "2026-12-01"
+references:
+  - type: article
+    title: "AI-assisted simulation-based quantum image watermarking using NEQR and reversible quantum logic"
+    authors:
+      - family-names: Sahu
+        given-names: "A. K."
+      - family-names: Dhar
+        given-names: S.
+      - family-names: Deb
+        given-names: S.
+      - family-names: Khaldi
+        given-names: A.
+      - family-names: Sahu
+        given-names: M.
+      - family-names: Setiadi
+        given-names: "D. R. I. M."
+    journal: Array
+    volume: 31
+    year: 2026
+    doi: 10.1016/j.array.2026.101035
