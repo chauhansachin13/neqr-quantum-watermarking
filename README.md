@@ -27,7 +27,7 @@ limitations and future-work list:
 * **dual-partner tamper localisation with companded-Haar self-recovery**;
 * **hardware-efficient & log-depth CLA circuits** (`44` qubits lean Cuccaro, `69` qubits shallow Brent-Kung CLA) plus **true NEQR superposition & Grover tamper oracle circuits**;
 * a **NISQ feasibility study** including **ALAP-scheduled T1/T2 thermal relaxation + idle decoherence** on IBM-style lattices;
-* a **162-d multi-domain forensic classifier** with calibrated open-set OOD detection;
+* a **162-d multi-domain forensic classifier**, and (new in 3.7) a **cover-conditioned open-set detector** evaluated with disjoint fit / calibrate / test cover groups;
 * consistency checks of reported numbers;
 * **PhotoShield**, an upload-first web app: protect a photo, edit it, and see the edit found and repaired;
 * a **semi-fragile** scheme (new in 3.3) that survives an innocent JPEG save and still locates a real edit.
@@ -476,6 +476,89 @@ patch-rounds, since one failed block is a failed image.
   99 % of the time.
 
 <p align="center"><img src="results/classifier/benchmark/benchmark.png" width="100%" alt="classifier benchmark"></p>
+
+### 4b. Open-set detection, measured honestly (`qwm openset-benchmark`)
+
+The `51.6 %` above is not a figure anybody could deploy. Three things were
+wrong with how it was produced, all confirmed in the code it came from:
+
+1. the unseen-attack images were built from **every** cover and then scored
+   against a forest trained cover-disjoint, so the "unseen cover + unseen
+   attack" cell was mostly *training* cover + unseen attack;
+2. the threshold was read off the **test fold** — a number that does not exist
+   at deployment time, and one that moves in the flattering direction;
+3. it rested on **one fold of five**, with no error bar.
+
+The new command fixes the protocol first and only then changes the method. Each
+fold splits the 27 covers into three **disjoint** groups: one trains the model,
+a second sets the threshold, a third is scored. Five folds, so every number has
+a spread. `6,156` images, `30.6 s` to build and `5.1 s` to run on a 10-core
+laptop.
+
+Two changes are then measured separately, on identical folds. **Cover-conditioned
+features** drop the 110 coordinates of the 162-d vector that describe the
+*picture* (histogram bins, thumbnail, moments) and add a comparison against a
+pseudo-cover plus two 8×8 grids — 232-d in all. An **explicit background class**
+adds a tenth "none of these" label trained on 12 surrogate attack families that
+are disjoint from the nine known classes *and* from the eight reserved ones, so
+what the study scores on stays genuinely never-seen.
+
+| Method | Unknown AUROC | Flagged at a matched 5 % false-flag rate | Deployed: flagged @ realised false-flag rate | Closed-set accuracy |
+|---|---|---|---|---|
+| max-probability, 162-d (the published gate, honestly calibrated) | 0.881 ± 0.058 | 0.358 ± 0.186 | 0.481 @ 0.103 | 0.961 |
+| max-probability, cover-conditioned | 0.924 ± 0.073 | 0.625 ± 0.340 | 0.681 @ 0.095 | 0.977 |
+| background class, 162-d | 0.921 ± 0.041 | 0.595 ± 0.140 | 0.640 @ 0.098 | 0.951 |
+| **background class, cover-conditioned** | **0.958 ± 0.041** | **0.744 ± 0.245** | **0.813 @ 0.102** | 0.973 |
+| background class, cover-conditioned, pruned pool | 0.943 ± 0.050 | 0.736 ± 0.263 | 0.798 @ 0.104 | 0.973 |
+
+Against the published arm on the same folds, resampled at the **cover fold**:
+AUROC `+0.077` (95 % CI `+0.060` to `+0.094`) and flagged share `+0.387`
+(`+0.310` to `+0.477`), with all five folds favouring it. Both changes help on
+their own and they compose.
+
+* **No p-value is quoted, and that is deliberate.** Inside one fold the eight
+  reserved families share a model, a threshold and a known test set — only the
+  unknown set changes — so 5 × 8 is five trials, not forty. With five paired
+  folds the smallest reachable two-sided signed-rank p is `0.0625`, so no
+  threshold below that is earnable however large the effect.
+* **Both halves of the operating point are published.** A flagged share means
+  nothing without the false-flag rate it was bought at. Every arm realises about
+  `0.10` against a nominal `0.05`: calibrating on held-out covers still
+  under-delivers by a factor of two on covers it has never seen. The
+  cover-conditioned features are **not** worse at this (`0.102` against the
+  baseline's `0.103`), which contradicts what the 128 px pilot suggested.
+* **The mechanism is the grids, not per-feature invariance.** The share of
+  within-class variance explained by cover identity (η²) is `0.291` for the two
+  grids, but `0.666` for the 52 distortion coordinates that were kept — *higher*
+  than the `0.578` of the content coordinates that were dropped. The gain comes
+  from denying the forest a way to identify the cover, not from each coordinate
+  becoming cover-invariant.
+* **Part of the gain is near-duplicate transfer, and the coverage matrix says
+  how much.** Removing the three smoothing surrogates from the background pool
+  takes the flagged share from `0.744` to `0.561`. A genuinely new kind of
+  distortion — a learned inpainting, a diffusion re-render — would likely be
+  missed, and the headline should not be read as evidence otherwise.
+* **Pruning the duplicate surrogates does not buy what it was supposed to.**
+  Five of the twelve families reproduce a known class in effect (CLAHE is
+  adaptive histogram equalisation, a bright grid looks like added text, a shear
+  leaves rotation's black wedges). Dropping them was expected to cut false
+  alarms on known attacks; measured, the mean false-flag rate goes *up* slightly
+  (`0.104` against `0.102`) while AUROC falls `0.958 → 0.943`. They are kept,
+  and the per-known-class false-flag table is published beside the headline.
+* **An untouched image is the one most often called "unknown".** At the deployed
+  threshold `35.1 %` of un-attacked watermarked images from an unseen cover are
+  flagged, against `10.2 %` averaged over the nine classes — the background
+  class learns that mildly-processed-looking is suspicious, and a clean photo
+  sits closest to that. This is the main reason the new detector is **not** wired
+  into PhotoShield: the app keeps the old max-probability gate, and this item is
+  a report, not a release.
+* **Two families stay weak**: contrast stretch `0.462` and speckle noise `0.433`.
+  Speckle noise is physically inside the Gaussian-noise class's manifold, and
+  "noise was added" is arguably the right user-facing answer anyway. No
+  per-family pass mark is claimed: the spread between folds runs from `0.000` to
+  `1.000` on some families, so only the range is meaningful.
+
+<p align="center"><img src="results/classifier/openset/openset.png" width="100%" alt="open-set detection"></p>
 
 ### 5. Consistency checks of reported numbers (`qwm paper-checks`)
 

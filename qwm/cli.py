@@ -417,6 +417,96 @@ def cmd_classifier_benchmark(args) -> int:
     return 0
 
 
+def _unit_interval(text: str) -> float:
+    try:
+        value = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a number") from None
+    if not 0.0 < value < 1.0:
+        raise argparse.ArgumentTypeError(f"{text!r} must be strictly between 0 and 1")
+    return value
+
+
+def _positive_int(text: str) -> int:
+    try:
+        value = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a whole number") from None
+    if value < 1:
+        raise argparse.ArgumentTypeError(f"{text!r} must be at least 1")
+    return value
+
+
+def cmd_openset_benchmark(args) -> int:
+    from qwm.studies import open_set_study
+
+    out = open_set_study(
+        per_class=args.per_class,
+        per_surrogate=args.per_surrogate,
+        per_unknown=args.per_unknown,
+        size=args.size,
+        covers=[s.strip() for s in args.images.split(",")] if args.images else None,
+        n_covers=args.covers,
+        keep=args.keep,
+        fpr=args.fpr,
+        seed=args.seed,
+        n_jobs=args.jobs,
+        ablation=not args.no_ablation,
+        coverage=not args.no_coverage,
+        out_dir=args.out,
+        verbose=not args.quiet,
+    )
+    s = out["summary"]
+    c, p = s["counts"], s["protocol"]
+    print(
+        f"\n{c['images']} images from {c['covers']} covers at {p['size']} px "
+        f"({c['known']} known, {c['surrogate']} surrogate, {c['unknown']} reserved-unknown)"
+    )
+    print(
+        f"{p['n_folds']} cover folds; fit / calibrate / test cover groups are disjoint, so the threshold is set on "
+        f"covers that neither trained the model nor score it"
+    )
+    print(f"{'method':32s} {'AUROC':>14s} {'flagged@5%':>14s} {'deployed pair':>20s} {'accuracy':>9s}")
+    for m in s["methods"]:
+        pair = f"{m['flagged_at_tau_mean']:.3f} @ {m['realised_fpr_at_tau_mean']:.3f}"
+        print(
+            f"{m['method']:32s} {m['auroc_mean']:.3f}+-{m['auroc_std']:.3f} "
+            f"{m['tpr_at_fpr_mean']:>8.3f}+-{m['tpr_at_fpr_std']:.3f} {pair:>20s} {m['closed_set_accuracy_mean']:>9.3f}"
+        )
+    print("\nagainst the published arm, resampled at the cover fold (not at the family - the families share a model):")
+    for comp in s["comparisons_vs_maxprob_v2"]:
+        print(
+            f"  {comp['a']:32s} {comp['key']:10s} {comp['mean_difference']:+.3f} "
+            f"[{comp['ci_low']:+.3f}, {comp['ci_high']:+.3f}] over {comp['n_folds']} folds "
+            f"({comp['folds_favouring_a']}/{comp['n_folds']} favour it)"
+        )
+    print(
+        f"  no p-value is quoted: with {p['n_folds']} paired folds the smallest two-sided signed-rank p is "
+        f"{p['smallest_reachable_two_sided_p']:.4f}"
+    )
+    if s["fusion_vs_its_terms"]:
+        print("\nthe fused unknown score against each of its two terms alone, on the same folds:")
+        for comp in s["fusion_vs_its_terms"]:
+            print(
+                f"  {comp['a']:16s} {comp['key']:10s} {comp['mean_difference']:+.3f} "
+                f"[{comp['ci_low']:+.3f}, {comp['ci_high']:+.3f}] ({comp['folds_favouring_a']}/{comp['n_folds']} favour it over the fusion)"
+            )
+    print("\ncover identity carried by the features (eta^2 of within-class variance, lower is better):")
+    for name, value in s["eta_squared_by_cover"].items():
+        print(f"  {name:24s} {value:.3f}")
+    if not out["coverage"].empty:
+        cov = out["coverage"]
+        full = cov[cov.dropped_direction == "none"].tpr_at_fpr.mean()
+        print(f"\ncoverage: with the whole surrogate pool {full:.3f} of unknowns are flagged at 5 % false flags; dropping one direction:")
+        for d in [x for x in dict.fromkeys(cov.dropped_direction) if x != "none"]:
+            sub = cov[cov.dropped_direction == d]
+            worst = sub.groupby("family").tpr_at_fpr.mean().idxmin()
+            print(f"  without {d:10s} -> {sub.tpr_at_fpr.mean():.3f} overall, worst family {worst} at {sub[sub.family == worst].tpr_at_fpr.mean():.3f}")
+    if args.out:
+        print(f"\nwritten to {args.out}")
+    return 0
+
+
 def cmd_paper_checks(args) -> int:
     from qwm.studies import paper_check_study
 
@@ -569,6 +659,23 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--quick", action="store_true", help="skip the 65,536-d pixel features")
     s.add_argument("--out", type=Path, default=DEFAULT_OUT / "classifier" / "benchmark")
     s.set_defaults(func=cmd_classifier_benchmark)
+
+    s = sub.add_parser("openset-benchmark", help="cover-honest open-set detection: fit/calibrate/test cover groups, 5 folds, background class, coverage matrix")
+    s.add_argument("--per-class", type=_positive_int, default=12, help="samples per cover per known class")
+    s.add_argument("--per-surrogate", type=_positive_int, default=6, help="samples per cover per surrogate family")
+    s.add_argument("--per-unknown", type=_positive_int, default=6, help="samples per cover per reserved attack")
+    s.add_argument("--size", type=_positive_int, default=256)
+    s.add_argument("--images", default=None, help="comma-separated cover names (default: every offline cover)")
+    s.add_argument("--covers", type=_positive_int, default=None, help="use only the first N covers")
+    s.add_argument("--keep", type=_unit_interval, default=0.95, help="share of calibration samples kept accepted")
+    s.add_argument("--fpr", type=_unit_interval, default=0.05, help="false-flag rate the matched threshold is held to")
+    s.add_argument("--seed", type=int, default=42)
+    s.add_argument("--jobs", type=int, default=-1, help="parallel workers for image generation (1 to disable)")
+    s.add_argument("--no-ablation", action="store_true", help="skip the per-block feature ablation")
+    s.add_argument("--no-coverage", action="store_true", help="skip the leave-one-surrogate-direction-out matrix")
+    s.add_argument("--quiet", action="store_true")
+    s.add_argument("--out", type=Path, default=DEFAULT_OUT / "classifier" / "openset")
+    s.set_defaults(func=cmd_openset_benchmark)
 
     s = sub.add_parser("robust-study", help="semi-fragile study: innocent JPEG must pass, a local edit must not")
     s.add_argument("--images", default=None, help="comma-separated image names (default: the offline set)")

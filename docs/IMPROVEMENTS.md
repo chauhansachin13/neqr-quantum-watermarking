@@ -411,3 +411,38 @@ v3 addresses the major structural, algorithmic, and quantum-simulation gaps left
 
 5. **162-d Forensic Descriptors & Calibrated Open-Set Gate (`descriptors_v2`, `CalibratedOpenSetDetector`)**:
    Adding 25 multi-domain descriptors (8×8 2D-DCT spectral energy ratios, H/V and diagonal gradient anisotropy, multiplicative dark-vs-bright noise floor, unsharp overshoot, histogram zero-gaps, quantiles, and bit-plane lag-2 correlations) boosts unseen-attack open-set AUROC (Random Forest across all default covers) from `0.884` to **`0.930`**, increasing open-set rejection at 95 % in-distribution acceptance from **`34.4 %` to `56.6 %`**, while raising cover-disjoint RF accuracy from `97.64 %` to **`99.21 %`**.
+
+6. **Cover-Conditioned Open-Set Detection Under Disjoint Fit / Calibrate / Test Cover Groups (`conditioned`, `BackgroundOpenSetDetector`, `qwm openset-benchmark`)**:
+   The figures in item 5 are measured under the **original** open-set protocol, in
+   which the threshold is taken from the test fold, the unseen-attack images are
+   drawn from every cover, and one of five `StratifiedGroupKFold` folds is used.
+   Under a protocol where each of five folds splits the 27 covers into three
+   disjoint groups - one fits, a second sets the threshold, a third is scored -
+   the same `descriptors_v2` + max-probability gate measures **AUROC `0.881 +- 0.058`
+   and `0.358 +- 0.186`** of unknown attacks flagged at a matched 5 % false-flag
+   rate, so item 5's `0.930` / `56.6 %` are not comparable with anything below and
+   should be read only against each other.
+   Replacing the 110 content coordinates of `descriptors_v2` with a signed bounded
+   comparison against a pseudo-cover and two 8x8 grids (232-d `conditioned`), and
+   adding a tenth "none of these" class trained on 12 surrogate families disjoint
+   from both the nine known classes and the eight reserved ones, raises this to
+   **AUROC `0.958 +- 0.041`** and **`0.744 +- 0.245`** flagged - a paired gain of
+   `+0.077` AUROC (95 % CI `+0.060` to `+0.094`) and `+0.387` flagged (`+0.310` to
+   `+0.477`), resampled at the cover fold, with 5 of 5 folds favouring it, while
+   closed-set accuracy on unseen covers goes `0.961 -> 0.973`.
+   No p-value is claimed: within a fold the eight reserved families share a model,
+   a threshold and a known test set, so 5 x 8 is five trials and five paired folds
+   cannot reach below `p = 0.0625`. Three measured results contradict the design
+   this work came from and are reported as such: the conditioned features do *not*
+   transfer their threshold worse than the baseline (`0.102` against `0.103`
+   realised false-flag rate at a nominal `0.05`); pruning the five surrogate
+   families that duplicate a known class does *not* reduce false alarms (`0.104`
+   against `0.102`) and costs `0.015` AUROC; and the 52 kept distortion coordinates
+   are *more* cover-determined (eta^2 `0.666`) than the 110 content coordinates that
+   were dropped (`0.578`), so the gain comes from the grids (`0.291`), not from
+   per-coordinate invariance. Removing the three smoothing surrogates from the
+   background pool drops the flagged share from `0.744` to `0.561`, so part of the
+   gain is transfer from near-duplicates rather than detection of novelty, and at
+   the deployed threshold `35.1 %` of *un-attacked* images from an unseen cover are
+   flagged - which is why PhotoShield keeps the max-probability gate and this work
+   is reported rather than shipped.

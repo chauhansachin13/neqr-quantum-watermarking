@@ -6,6 +6,9 @@ Two feature representations are available:
   watermarked image is kept as a fixed-size grayscale matrix, its intensities
   are normalised to ``[0, 1]`` and flattened (``256 x 256 -> 65,536`` features).
 * ``"descriptors"``: a compact 137-d vector of distortion-sensitive statistics.
+* ``"conditioned"`` (v3.7): the 52 distortion coordinates of ``"descriptors_v2"``
+  without its 110 content coordinates, plus a cover-relative comparison against a
+  pseudo-cover and two 8x8 grids - see :mod:`qwm.classifier.conditioned`.
 * ``"descriptors_v2"`` (v3): extends ``"descriptors"`` to 162 features with
   8x8 2D-DCT spectral sub-band ratios, directional gradient & diagonal
   anisotropy, dark-vs-bright multiplicative noise ratio (separating speckle from
@@ -18,7 +21,7 @@ from __future__ import annotations
 import cv2
 import numpy as np
 
-FEATURE_KINDS = ("pixels", "descriptors", "descriptors_v2")
+FEATURE_KINDS = ("pixels", "descriptors", "descriptors_v2", "conditioned")
 
 
 def image_to_feature(image: np.ndarray, size: int = 256) -> np.ndarray:
@@ -264,6 +267,11 @@ def extract_features(image: np.ndarray, kind: str = "pixels", size: int = 256) -
         return image_descriptors(image, size)
     if kind == "descriptors_v2":
         return image_descriptors_v2(image, size)
+    if kind == "conditioned":
+        # imported here, not at module level: qwm.classifier.conditioned imports this module
+        from qwm.classifier.conditioned import conditioned_descriptors
+
+        return conditioned_descriptors(image, size)
     raise ValueError(f"unknown feature kind {kind!r}; expected one of {FEATURE_KINDS}")
 
 

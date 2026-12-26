@@ -515,3 +515,242 @@ def thermal_nisq_study(
         out_dir.mkdir(parents=True, exist_ok=True)
         df.to_csv(out_dir / "nisq_thermal.csv", index=False)
     return df
+
+
+# --------------------------------------------------------------------------- #
+# Open-set attack detection (v3.7)
+# --------------------------------------------------------------------------- #
+def open_set_study(
+    per_class: int = 12,
+    per_surrogate: int = 6,
+    per_unknown: int = 6,
+    size: int = 256,
+    covers: list[str] | None = None,
+    n_covers: int | None = None,
+    keep: float = 0.95,
+    fpr: float = 0.05,
+    seed: int = 42,
+    n_jobs: int | None = -1,
+    ablation: bool = True,
+    coverage: bool = True,
+    out_dir: Path | None = None,
+    verbose: bool = True,
+) -> dict:
+    """Cover-honest open-set evaluation: three disjoint cover groups, five folds.
+
+    Every number here is measured on covers the model never saw, with the
+    threshold set on a *third* group of covers that neither trained it nor
+    scored it.  The published arm (``maxprob_v2``) is re-run under the same
+    protocol rather than quoted from the old one, so the comparison is paired.
+    """
+    from qwm.classifier.conditioned import CONTENT_COORDS, DISTORTION_COORDS, N_DISTORTION
+    from qwm.classifier.openset_eval import (
+        KNOWN,
+        build_open_set_data,
+        cluster_bootstrap,
+        coverage_matrix,
+        default_cover_names,
+        eta_squared_by_cover,
+        fusion_ablation,
+        run_open_set_study,
+        view_ablation,
+    )
+
+    names = covers if covers is not None else default_cover_names()
+    if n_covers is not None:
+        names = names[:n_covers]
+    if verbose:
+        print(f"building the open-set corpus from {len(names)} covers at {size} px ...")
+    data = build_open_set_data(
+        names,
+        per_class=per_class,
+        per_surrogate=per_surrogate,
+        per_unknown=per_unknown,
+        size=size,
+        seed=seed,
+        n_jobs=n_jobs,
+        verbose=verbose,
+    )
+    if verbose:
+        print(f"  {data.counts['images']} images in {data.build_time_s:.1f} s")
+    study = run_open_set_study(data, keep=keep, fpr=fpr, seed=seed, verbose=verbose)
+
+    per_fold = pd.DataFrame(study["per_fold"])
+    per_family = pd.DataFrame(study["per_family"])
+    false_flags = pd.DataFrame(study["false_flags"])
+    methods = study["methods"]
+    comparisons = [
+        cluster_bootstrap(study["per_fold"], a, "maxprob_v2", key=key)
+        for a in methods
+        if a != "maxprob_v2"
+        for key in ("auroc", "tpr_at_fpr")
+    ]
+
+    known = data.mask(KNOWN)
+    v2 = data.features["descriptors_v2"][known]
+    cond = data.features["conditioned"][known]
+    y, groups = data.y[known], data.groups[known]
+    blocks = {
+        "v2_content_110": v2[:, list(CONTENT_COORDS)],
+        "v2_distortion_52": v2[:, list(DISTORTION_COORDS)],
+        "v2_all_162": v2,
+        "conditioned_keep_52": cond[:, :N_DISTORTION],
+        "conditioned_ratio_52": cond[:, N_DISTORTION : 2 * N_DISTORTION],
+        "conditioned_grids_128": cond[:, 2 * N_DISTORTION :],
+        "conditioned_all_232": cond,
+    }
+    eta = {name: eta_squared_by_cover(block, y, groups) for name, block in blocks.items()}
+    if verbose:
+        print("cover identity (eta^2, share of within-class variance):")
+        for name, value in eta.items():
+            print(f"  {name:24s} {value:.3f}")
+
+    views = pd.DataFrame(view_ablation(data, keep=keep, fpr=fpr, seed=seed)) if ablation else pd.DataFrame()
+    fusions = pd.DataFrame(fusion_ablation(data, keep=keep, fpr=fpr, seed=seed)) if ablation else pd.DataFrame()
+    cover_rows = pd.DataFrame(coverage_matrix(data, keep=keep, fpr=fpr, seed=seed, verbose=verbose)) if coverage else pd.DataFrame()
+
+    summary = {
+        "protocol": {
+            "cover_groups": "fit / calibrate / test, disjoint covers; the threshold never sees a fit or test cover",
+            "n_folds": study["n_folds"],
+            "keep": keep,
+            "fpr_target": fpr,
+            "unit_of_independence": "cover fold; the eight reserved families inside a fold share a model, a threshold and a known test set",
+            "smallest_reachable_two_sided_p": 2.0 ** (1 - study["n_folds"]),
+            "size": size,
+            "seed": seed,
+        },
+        "counts": data.counts,
+        "cover_names": list(data.cover_names),
+        "splits": study["splits"],
+        "methods": _open_set_method_summary(per_fold),
+        "comparisons_vs_maxprob_v2": comparisons,
+        "eta_squared_by_cover": eta,
+        "per_family_flagged_at_matched_fpr": _open_set_family_summary(per_family),
+        "fusion_vs_its_terms": (
+            [cluster_bootstrap(fusion_rows, a, "max", key=key) for a in ("background_only", "maxprob_only") for key in ("auroc", "tpr_at_fpr")]
+            if (fusion_rows := fusions.to_dict("records"))
+            else []
+        ),
+        "views_vs_the_shipped_one": (
+            [cluster_bootstrap(view_rows, a, "conditioned", key=key) for a in ("keep", "keep_ratio", "keep_grid", "ratio_grid") for key in ("auroc", "tpr_at_fpr", "closed_set_accuracy")]
+            if (view_rows := [{**r, "method": r["view"]} for r in views.to_dict("records")])
+            else []
+        ),
+        "build_time_s": data.build_time_s,
+        "study_time_s": study["study_time_s"],
+    }
+    out = {
+        "per_fold": per_fold,
+        "per_family": per_family,
+        "false_flags": false_flags,
+        "views": views,
+        "fusions": fusions,
+        "coverage": cover_rows,
+        "summary": summary,
+        "data": data,
+    }
+    if out_dir is not None:
+        out_dir = Path(out_dir)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        per_fold.to_csv(out_dir / "openset_per_fold.csv", index=False)
+        per_family.to_csv(out_dir / "openset_per_family.csv", index=False)
+        false_flags.to_csv(out_dir / "openset_false_flags.csv", index=False)
+        if not views.empty:
+            views.to_csv(out_dir / "openset_view_ablation.csv", index=False)
+        if not fusions.empty:
+            fusions.to_csv(out_dir / "openset_fusion_ablation.csv", index=False)
+        if not cover_rows.empty:
+            cover_rows.to_csv(out_dir / "openset_coverage_matrix.csv", index=False)
+        (out_dir / "openset_summary.json").write_text(json.dumps(summary, indent=2, default=str))
+        _plot_open_set(per_fold, per_family, cover_rows, out_dir / "openset.png")
+    return out
+
+
+def _open_set_method_summary(per_fold: pd.DataFrame) -> list[dict]:
+    """Mean and spread over folds, with the number of folds stated."""
+    rows = []
+    for method, group in per_fold.groupby("method", sort=False):
+        row = {"method": method, "n_folds": int(len(group))}
+        for key in ("auroc", "tpr_at_fpr", "flagged_at_tau", "realised_fpr_at_tau", "closed_set_accuracy", "fpr_at_tpr95"):
+            row[f"{key}_mean"] = float(group[key].mean())
+            row[f"{key}_std"] = float(group[key].std(ddof=1))
+            row[f"{key}_min"] = float(group[key].min())
+            row[f"{key}_max"] = float(group[key].max())
+        rows.append(row)
+    return rows
+
+
+def _open_set_family_summary(per_family: pd.DataFrame) -> list[dict]:
+    rows = []
+    if per_family.empty:
+        return rows
+    for (method, family), group in per_family.groupby(["method", "family"], sort=False):
+        rows.append(
+            {
+                "method": method,
+                "family": family,
+                "n_folds": int(len(group)),
+                "tpr_at_fpr_mean": float(group["tpr_at_fpr"].mean()),
+                "tpr_at_fpr_min": float(group["tpr_at_fpr"].min()),
+                "tpr_at_fpr_max": float(group["tpr_at_fpr"].max()),
+                "auroc_mean": float(group["auroc"].mean()),
+                "most_often_called": group["most_often_called"].mode().iloc[0],
+            }
+        )
+    return rows
+
+
+def _plot_open_set(per_fold: pd.DataFrame, per_family: pd.DataFrame, coverage: pd.DataFrame, path: Path) -> None:
+    plt = _plt()
+    panels = 3 if not coverage.empty else 2
+    fig, axes = plt.subplots(1, panels, figsize=(6.2 * panels, 5.4))
+    methods = list(dict.fromkeys(per_fold.method))
+    short = [m.replace("_", "\n") for m in methods]
+    x = np.arange(len(methods))
+    for off, key, color, label in (
+        (-0.2, "auroc", "#4c72b0", "unknown-attack AUROC"),
+        (0.2, "tpr_at_fpr", "#dd8452", "flagged at a matched 5 % false-flag rate"),
+    ):
+        mean = [per_fold[per_fold.method == m][key].mean() for m in methods]
+        err = [per_fold[per_fold.method == m][key].std(ddof=1) for m in methods]
+        axes[0].bar(x + off, mean, 0.4, yerr=err, capsize=3, color=color, label=label)
+    axes[0].set_xticks(x)
+    axes[0].set_xticklabels(short, fontsize=7)
+    axes[0].set_ylim(0, 1)
+    axes[0].axhline(0.5, color="grey", lw=0.8, ls=":")
+    axes[0].set_title("open-set detection, mean over 5 cover folds\n(bars are the spread between folds, not a confidence interval)", fontsize=9)
+    axes[0].legend(fontsize=7, loc="upper left")
+    axes[0].grid(axis="y", alpha=0.3)
+
+    if not per_family.empty:
+        base, best = "maxprob_v2", methods[-1]
+        families = sorted(per_family.family.unique())
+        y = np.arange(len(families))
+        for off, method, color in ((-0.2, base, "#8172b2"), (0.2, best, "#55a868")):
+            vals = [per_family[(per_family.method == method) & (per_family.family == f)].tpr_at_fpr.mean() for f in families]
+            axes[1].barh(y + off, vals, 0.4, color=color, label=method)
+        axes[1].set_yticks(y)
+        axes[1].set_yticklabels([f.replace("_", " ") for f in families], fontsize=8)
+        axes[1].set_xlim(0, 1)
+        axes[1].set_title("share of each reserved attack flagged 'unknown'\nat a matched 5 % false-flag rate", fontsize=9)
+        axes[1].legend(fontsize=7, loc="lower right")
+        axes[1].grid(axis="x", alpha=0.3)
+
+    if not coverage.empty:
+        dropped = list(dict.fromkeys(coverage.dropped_direction))
+        families = sorted(coverage.family.unique())
+        grid = np.array([[coverage[(coverage.dropped_direction == d) & (coverage.family == f)].tpr_at_fpr.mean() for f in families] for d in dropped])
+        im = axes[2].imshow(grid, vmin=0, vmax=1, cmap="viridis", aspect="auto")
+        axes[2].set_xticks(np.arange(len(families)))
+        axes[2].set_xticklabels([f.replace("_", "\n") for f in families], fontsize=6)
+        axes[2].set_yticks(np.arange(len(dropped)))
+        axes[2].set_yticklabels([f"drop {d}" for d in dropped], fontsize=8)
+        for i in range(grid.shape[0]):
+            for j in range(grid.shape[1]):
+                axes[2].text(j, i, f"{grid[i, j]:.2f}", ha="center", va="center", fontsize=6, color="white" if grid[i, j] < 0.6 else "black")
+        axes[2].set_title("what the background pool is actually covering\n(flagged share with one surrogate direction removed)", fontsize=9)
+        fig.colorbar(im, ax=axes[2], fraction=0.046)
+    fig.tight_layout()
+    fig.savefig(path, dpi=115)
+    plt.close(fig)
