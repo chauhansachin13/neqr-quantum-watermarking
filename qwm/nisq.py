@@ -10,6 +10,16 @@ not").  This module answers the obvious follow-up questions for one 2x2 block:
    ``{rz, sx, x, cx}`` on an IBM-style heavy-hex lattice
    (:func:`qiskit.transpiler.CouplingMap.from_heavy_hex`) with Sabre layout and
    routing, and their two-qubit gate counts and depths are reported.
+
+   A note on the two-qubit gate.  ``cx`` is used here because it is the textbook
+   gate the circuits are written in, but no current IBM device has it natively:
+   Eagle processors run ``ecr`` and Heron ``cz``.  Recompiling to those changes
+   the two-qubit count by 0 to 11 % (measured on heavy-hex d=9: lean embedding
+   and extraction not at all, keyed embedding 2953 -> 3035, base-v1 generation
+   3979 -> 4402).  That is far too small to affect anything this module
+   concludes -- a circuit needing thousands of two-qubit gates is beyond NISQ
+   by orders of magnitude either way -- but the lattice here is an IBM-style
+   model, not a specific machine, and the figures should be read as such.
 2. **How often is the answer still right under noise?**  Every CNOT is
    followed by a two-qubit depolarising channel that applies a uniformly random
    non-identity Pauli with probability ``p2``; every single-qubit gate by a
