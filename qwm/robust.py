@@ -12,59 +12,63 @@ This module adds the missing layer.  It is *semi-fragile*: innocent recompressio
 the design quality passes untouched, while a local edit (an object pasted in, text
 written on, a region erased) is still caught and located.
 
-How it works, per 8 x 8 block
------------------------------
-1. **Robust features.**  The block's low-frequency DCT coefficients are quantised with a
-   coarse step (:data:`FEATURE_COEFS`, ``feature_step``).  These coefficients carry the
-   block's coarse content and barely move under mild JPEG, so the feature survives
-   recompression but changes as soon as the content is really edited.
-2. **Keyed tag.**  The feature bits are authenticated with the project's existing
-   :class:`~qwm.secure.keys.ToeplitzMAC` (SHAKE-256 keystream, a fresh Toeplitz matrix and
-   mask per block).  Forging one block without the key succeeds with probability
-   ``2 ** -bits_per_block`` — the same guarantee the fragile keyed scheme gives.
+How it works, per 16 x 16 cell
+------------------------------
+A *cell* is a 2 x 2 group of 8 x 8 blocks.  The four blocks of a cell are authenticated
+together by one tag, and each block carries a quarter of it, so eight carriers per block
+make a 32-bit tag and a forgery bound of ``2 ** -32`` for the whole cell.  Changing any one
+block breaks its cell's tag.  Tamper maps are reported per cell, which is coarser than the
+fragile scheme's 2 x 2 blocks; that is the price of surviving compression at all.
+
+1. **Robust features.**  Each block's low-frequency DCT coefficients are quantised with a
+   coarse step (:data:`FEATURE_COEFS`, ``feature_step``).  They carry the block's coarse
+   content and barely move under mild JPEG, so the feature survives recompression but
+   changes as soon as the content is really edited.
+2. **Keyed tag.**  The feature bits of the cell's four blocks are authenticated together
+   with the project's existing :class:`~qwm.secure.keys.ToeplitzMAC` (SHAKE-256 keystream,
+   a fresh Toeplitz matrix and mask per cell).
 3. **Dithered QIM carries the tag.**  Each tag bit is written into one mid-frequency DCT
    coefficient by quantisation index modulation: the coefficient is moved to the nearest
    multiple of ``delta`` whose index has the wanted parity, offset by a per-coefficient
    dither drawn from the keystream.  The dither matters: without it the decision boundary
    can land exactly on JPEG's own reconstruction grid, which produced a stubborn ~11 %
    error floor at some step sizes in testing.  With it the floor disappears at every step.
-4. **Boundary forcing.**  A feature sitting close to a quantisation boundary would flip
-   under the smallest change, so such a coefficient is nudged to the middle of its bin
-   before the tag is computed.  Only the few blocks near a boundary pay for this.
+4. **Boundary forcing and headroom.**  A feature sitting close to a quantisation boundary
+   would flip under the smallest change, so it is pushed just inside its bin first.  A
+   block that would clip at 0 or 255 is found by a trial embedding and given a few levels
+   of room before anything is written.
 
-Verification is blind: the receiver recomputes the features of the block it was given,
+Verification is blind: the receiver recomputes the features of the cell it was given,
 recomputes the expected tag from the key, reads the carried tag out of the mid-frequency
 coefficients and compares.  Nothing but the key and the nonce is needed.
 
-Measured behaviour (six 256 x 256 photographs, ``bits_per_block=8``, ``delta=12``)
----------------------------------------------------------------------------------
-=========================  ===============  =========================
-case                       blocks reported  edited blocks caught
-=========================  ===============  =========================
-innocent JPEG quality 95   0.0 %            -
-innocent JPEG quality 90   0.0 %            -
-splice + JPEG quality 90   5.4 %            98.5 %
-text + JPEG quality 90     3.0 %            94.8 %
-erased + JPEG quality 90   5.1 %            92.9 %
-=========================  ===============  =========================
+Measured behaviour (``qwm robust-study``, six 256 x 256 photographs)
+-------------------------------------------------------------------
+======================  ==========  =================  ======  =====================
+carrier bits per block  quality     innocent JPEG Q95  Q90     a spliced cell caught
+======================  ==========  =================  ======  =====================
+2 (tag ``2 ** -8``)     41.97 dB    0.00 %             0.00 %   100 %
+4 (tag ``2 ** -16``)    39.80 dB    0.00 %             0.00 %   100 %
+8 (tag ``2 ** -32``)    35.08 dB    0.07 %             0.39 %   100 %
+======================  ==========  =================  ======  =====================
+
+Written text is caught in 94 % of the cells it touches and an erased region in 100 %.
+For comparison, the fragile keyed scheme loses 31.5 % of its blocks at JPEG quality 100 and
+98.9 % at quality 95, so it cannot be checked at all after any lossy save.
 
 Where it does not work
 ----------------------
 A block that is saturated (a large area of pure black or pure white) cannot hold a
-coefficient reliably, because writing one and storing the result as 8-bit pixels clips it
-straight back.  The embedding repeats itself until the blocks read back correctly, which
-removes most of the problem, but such blocks stay close to their decision boundary and a
-JPEG save can still push them over.  Measured on ``astronaut`` (13 % of its pixels are the
-pure black of space) this leaves about 0.9 % of blocks reported after a quality-95 save and
-about 9 % after quality 75, while the five other photographs of the test set stay at 0.0 to
-0.3 %.  Photographs behave well; images with large flat saturated regions do not, and
-:attr:`SemiFragileWatermark.unsettled_blocks` reports the ones that could not be settled.
+coefficient, because writing one and storing the result as 8-bit pixels clips it straight
+back.  The trial embedding and the headroom above bring ``astronaut``, 13 % of whose pixels
+are the pure black of space, down to the same zero false alarms as the other photographs.
+:attr:`SemiFragileWatermark.unsettled_blocks` reports any block that still could not be
+settled, and a picture that is mostly flat saturated area remains a poor fit.
 
-``bits_per_block`` trades picture quality against per-block certainty, exactly as the
-fragile scheme's eight bits do: one bit per block keeps about 46.8 dB but only catches a
-changed block half the time, eight bits cost quality and catch it with probability
-``1 - 2**-8``.  ``delta`` trades picture quality against how hard a JPEG save the mark
-survives.  :func:`recommended_delta` gives a starting value for a design quality.
+``bits_per_block`` trades picture quality against the strength of the cell tag, and
+``delta`` trades picture quality against how hard a JPEG save the mark survives.
+:func:`recommended_delta` picks a step from the JPEG quantisation table for the carriers
+that are actually used.
 
 Only NumPy is needed, so this module stays on the light path that the browser build and
 ``tests/test_browser.py`` require.
@@ -90,23 +94,35 @@ __all__ = [
 #: side of the transform block
 BLOCK = 8
 
+#: blocks per side of one authenticated cell; a cell is CELL * BLOCK pixels square
+CELL = 2
+
+#: JPEG's level shift, so the coefficients match what a JPEG encoder sees
+_LEVEL = 128.0
+
 #: low-frequency coefficients whose coarse value is the block's robust feature
 FEATURE_COEFS: tuple[tuple[int, int], ...] = ((0, 0), (0, 1), (1, 0), (1, 1))
 
-#: mid-frequency coefficients that carry the tag bits, in order
+#: mid-frequency coefficients that carry the tag bits, in order.
+#: They run along the low diagonals, where JPEG still keeps enough precision; the order was
+#: chosen by measurement, because carriers further out raised the false-alarm rate.
 TAG_COEFS: tuple[tuple[int, int], ...] = (
-    (1, 2), (2, 1), (2, 2), (3, 1), (1, 3), (3, 2), (2, 3), (3, 3),
-    (4, 1), (1, 4), (4, 2), (2, 4),
+    (0, 3), (1, 2), (2, 1), (3, 0), (4, 0), (3, 1), (2, 2), (1, 3),
+    (0, 4), (2, 3), (3, 2), (4, 1),
 )
 
-#: bits taken from each quantised feature coefficient
-FEATURE_BITS = 4
+#: bits taken from the quantised DC and from each quantised low AC coefficient
+DC_BITS = 6
+AC_BITS = 4
 
 #: a feature closer than this (in units of the feature step) to a bin edge is nudged to the centre
 _FORCE_MARGIN = 0.34
 
 #: how many times the embedding is repeated to settle rounding and clipping
 _MAX_SETTLE_ROUNDS = 6
+
+#: pixel range left free in a block that would otherwise clip, so the carrier has room
+_HEADROOM = 4
 
 #: JPEG luminance quantisation table (ITU-T T.81 Annex K), used only to suggest a step
 _JPEG_LUMA = np.array(
@@ -134,7 +150,7 @@ def _dct_matrix() -> np.ndarray:
 _D = _dct_matrix()
 
 
-def recommended_delta(design_quality: int = 90, bits_per_block: int = 8, margin: float = 4.0) -> float:
+def recommended_delta(design_quality: int = 90, bits_per_block: int = 4, margin: float = 4.0) -> float:
     """A starting ``delta`` for photos that should survive JPEG at ``design_quality``.
 
     The step is ``margin`` times the largest JPEG quantisation step among the coefficients
@@ -168,11 +184,19 @@ def _from_blocks(blocks: np.ndarray, shape: tuple[int, int]) -> np.ndarray:
 
 
 def _dct(blocks: np.ndarray) -> np.ndarray:
-    return _D @ blocks @ _D.T
+    return _D @ (blocks - _LEVEL) @ _D.T
 
 
 def _idct(coeffs: np.ndarray) -> np.ndarray:
-    return _D.T @ coeffs @ _D
+    return _D.T @ coeffs @ _D + _LEVEL
+
+
+def _cell_index(shape: tuple[int, int]) -> tuple[np.ndarray, np.ndarray, int]:
+    """Block index -> (cell it belongs to, its slot in that cell, number of cells)."""
+    h, w = shape
+    bh, bw = h // BLOCK, w // BLOCK
+    by, bx = np.divmod(np.arange(bh * bw), bw)
+    return (by // CELL) * (bw // CELL) + (bx // CELL), (by % CELL) * CELL + (bx % CELL), (bh // CELL) * (bw // CELL)
 
 
 @dataclass
@@ -180,10 +204,10 @@ class SemiFragileResult:
     """What :meth:`SemiFragileWatermark.verify` found."""
 
     tamper_map: np.ndarray
-    """``(H/8, W/8)`` boolean array; True where the block did not authenticate."""
+    """``(H/16, W/16)`` boolean array; True where the cell did not authenticate."""
 
     bit_errors: np.ndarray
-    """``(H/8, W/8)`` int array: how many of the block's tag bits came back wrong."""
+    """``(H/16, W/16)`` int array: how many of the cell's tag bits came back wrong."""
 
     @property
     def tampered_fraction(self) -> float:
@@ -220,10 +244,11 @@ class SemiFragileWatermark:
         self,
         key,
         nonce=b"",
-        bits_per_block: int = 8,
+        bits_per_block: int = 4,
         delta: float | None = None,
         design_quality: int = 90,
         feature_step: float = 40.0,
+        feature_step_ac: float | None = None,
     ) -> None:
         if not 1 <= int(bits_per_block) <= len(TAG_COEFS):
             raise ValueError(f"bits_per_block must be between 1 and {len(TAG_COEFS)}")
@@ -236,27 +261,47 @@ class SemiFragileWatermark:
         if self.delta <= 0:
             raise ValueError("delta must be positive")
         self.feature_step = float(feature_step)
+        self.feature_step_ac = float(0.6 * feature_step if feature_step_ac is None else feature_step_ac)
+        if self.feature_step_ac <= 0:
+            raise ValueError("feature_step_ac must be positive")
         self.coefs = TAG_COEFS[: self.bits_per_block]
+        #: tag bits per cell: every block of the cell carries its own share
+        self.tag_bits = CELL * CELL * self.bits_per_block
         self._last_unsettled = 0
 
     @property
     def forgery_probability(self) -> float:
-        """Chance that a changed block still authenticates, without the key."""
-        return 2.0 ** -self.bits_per_block
+        """Chance that a changed cell still authenticates, without the key.
+
+        The four blocks of a cell share one tag, so the whole tag protects each of them:
+        eight carriers per block give a 32-bit tag and a bound of ``2 ** -32``.
+        """
+        return 2.0**-self.tag_bits
 
     def _domain(self, shape: tuple[int, int], channel: int) -> str:
         h, w = shape
-        return f"semifragile/{h}x{w}/c{channel}/b{self.bits_per_block}"
+        return f"semifragile/{h}x{w}/c{channel}/b{self.bits_per_block}/cell{CELL}"
 
-    def _mac(self, n_blocks: int, shape: tuple[int, int], channel: int) -> ToeplitzMAC:
+    def _mac(self, n_cells: int, shape: tuple[int, int], channel: int) -> ToeplitzMAC:
+        """One tag per cell, over the feature bits of all the blocks in that cell."""
         return ToeplitzMAC(
             self.key,
             self.nonce,
             self._domain(shape, channel) + "/mac",
-            n_blocks,
-            len(FEATURE_COEFS) * FEATURE_BITS,
-            self.bits_per_block,
+            n_cells,
+            CELL * CELL * self.feature_bit_count,
+            self.tag_bits,
         )
+
+    def _cell_tags(self, coeffs, cells, slot, n_cells, mac) -> np.ndarray:
+        """``(n_blocks, bits_per_block)`` tag bits, each block carrying its slice of its cell's tag."""
+        fb = self._features(coeffs)
+        k = fb.shape[1]
+        message = np.zeros((n_cells, CELL * CELL * k), np.uint8)
+        message[cells[:, None], slot[:, None] * k + np.arange(k)[None, :]] = fb
+        tags = mac.tags(message)[:, : self.tag_bits]
+        share = np.arange(self.bits_per_block)
+        return tags[cells[:, None], slot[:, None] * self.bits_per_block + share[None, :]]
 
     def _dither(self, n_blocks: int, shape: tuple[int, int], channel: int) -> np.ndarray:
         """``(n_blocks, bits_per_block)`` offsets in ``[0, delta)`` drawn from the keystream."""
@@ -266,20 +311,36 @@ class SemiFragileWatermark:
         return (u * self.delta).reshape(n_blocks, self.bits_per_block)
 
     def _features(self, coeffs: np.ndarray) -> np.ndarray:
-        """``(n, 8, 8)`` coefficients -> ``(n, len(FEATURE_COEFS) * FEATURE_BITS)`` message bits."""
-        idx = np.stack([np.rint(coeffs[:, r, c] / self.feature_step) for r, c in FEATURE_COEFS], axis=1)
-        q = np.mod(idx.astype(np.int64), 1 << FEATURE_BITS)
-        bits = ((q[..., None] >> np.arange(FEATURE_BITS)) & 1).astype(np.uint8)
-        return bits.reshape(coeffs.shape[0], -1)
+        """``(n, 8, 8)`` coefficients -> ``(n, feature_bits)`` message bits for each block."""
+        parts = []
+        for i, (r, c) in enumerate(FEATURE_COEFS):
+            step = self.feature_step if i == 0 else self.feature_step_ac
+            nbits = DC_BITS if i == 0 else AC_BITS
+            q = np.mod(np.rint(coeffs[:, r, c] / step).astype(np.int64), 1 << nbits)
+            parts.append((q[:, None] >> np.arange(nbits)) & 1)
+        return np.concatenate(parts, axis=1).astype(np.uint8)
+
+    @property
+    def feature_bit_count(self) -> int:
+        return DC_BITS + AC_BITS * (len(FEATURE_COEFS) - 1)
 
     def _force_features(self, coeffs: np.ndarray) -> np.ndarray:
-        """Nudge any feature that sits near a bin edge to the middle of its bin."""
+        """Push any feature that sits near a bin edge away from it, by ``_FORCE_MARGIN``.
+
+        A feature sitting on a boundary would flip under the smallest change, which would
+        make an untouched block look edited after a harmless save.  Moving it just inside
+        its bin costs a little picture quality and buys that stability back.
+        """
         out = coeffs.copy()
-        for r, c in FEATURE_COEFS:
-            x = out[:, r, c] / self.feature_step
-            k = np.rint(x)
-            near_edge = np.abs(x - k) > _FORCE_MARGIN
-            out[near_edge, r, c] = k[near_edge] * self.feature_step
+        for i, (r, c) in enumerate(FEATURE_COEFS):
+            step = self.feature_step if i == 0 else self.feature_step_ac
+            margin = _FORCE_MARGIN * step
+            v = out[:, r, c]
+            centre = np.rint(v / step) * step
+            off = v - centre
+            need = (step / 2.0 - np.abs(off)) < margin
+            direction = np.where(off == 0, 1.0, np.sign(off))
+            out[need, r, c] = (centre + direction * (step / 2.0 - margin))[need]
         return out
 
     def _write_tag(self, coeffs: np.ndarray, tags: np.ndarray, dither: np.ndarray) -> np.ndarray:
@@ -307,10 +368,11 @@ class SemiFragileWatermark:
         that is wholly saturated cannot carry data at all; :meth:`embed_report` counts those.
         """
         shape = plane.shape
-        current = plane.astype(np.uint8)
         n = (shape[0] // BLOCK) * (shape[1] // BLOCK)
-        mac = self._mac(n, shape, channel)
+        cells, slot, n_cells = _cell_index(shape)
+        mac = self._mac(n_cells, shape, channel)
         dither = self._dither(n, shape, channel)
+        current = self._make_headroom(plane.astype(np.uint8), cells, slot, n_cells, mac, dither)
         todo = np.ones(n, bool)
         for round_index in range(_MAX_SETTLE_ROUNDS):
             coeffs = _dct(_to_blocks(current.astype(np.float64)))
@@ -318,28 +380,47 @@ class SemiFragileWatermark:
                 # Forcing moves a feature, so the tag is computed after forcing; writing the
                 # tag only touches mid-frequency coefficients, which no feature reads.
                 coeffs = self._force_features(coeffs)
-            tags = mac.tags(self._features(coeffs))[:, : self.bits_per_block]
-            written = self._write_tag(coeffs, tags, dither)
+            written = self._write_tag(coeffs, self._cell_tags(coeffs, cells, slot, n_cells, mac), dither)
             coeffs[todo] = written[todo]
             current = np.clip(np.rint(_from_blocks(_idct(coeffs), shape)), 0, 255).astype(np.uint8)
             check = _dct(_to_blocks(current.astype(np.float64)))
-            expected = mac.tags(self._features(check))[:, : self.bits_per_block]
+            expected = self._cell_tags(check, cells, slot, n_cells, mac)
             todo = (self._read_tag(check, dither) != expected).any(axis=1)
             if not todo.any():
                 break
         self._last_unsettled = int(todo.sum())
         return current
 
+    def _make_headroom(self, plane, cells, slot, n_cells, mac, dither) -> np.ndarray:
+        """Give the blocks that would clip a little room, before anything is written.
+
+        A block of pure black or pure white has nowhere to put the carrier: the pixels run
+        past 0 or 255 and are clipped straight back, so the tag never survives being stored.
+        A trial embedding finds exactly those blocks, and only in them are the extreme
+        pixels pulled a few levels inside the range.  Nothing else in the picture moves.
+        """
+        shape = plane.shape
+        coeffs = self._force_features(_dct(_to_blocks(plane.astype(np.float64))))
+        trial = _idct(self._write_tag(coeffs, self._cell_tags(coeffs, cells, slot, n_cells, mac), dither))
+        clipping = (trial.min(axis=(1, 2)) < 0) | (trial.max(axis=(1, 2)) > 255)
+        if not clipping.any():
+            return plane
+        mask = np.kron(clipping.reshape(shape[0] // BLOCK, shape[1] // BLOCK), np.ones((BLOCK, BLOCK), bool))
+        out = plane.copy()
+        out[mask & (out < _HEADROOM)] = _HEADROOM
+        out[mask & (out > 255 - _HEADROOM)] = 255 - _HEADROOM
+        return out
+
     def _check_plane(self, plane: np.ndarray, channel: int) -> np.ndarray:
-        """``(n_blocks, )`` count of wrong tag bits per block."""
+        """``(n_cells, )`` count of wrong tag bits per cell."""
         shape = plane.shape
         coeffs = _dct(_to_blocks(plane.astype(np.float64)))
         n = coeffs.shape[0]
-        mac = self._mac(n, shape, channel)
+        cells, slot, n_cells = _cell_index(shape)
+        mac = self._mac(n_cells, shape, channel)
         dither = self._dither(n, shape, channel)
-        expected = mac.tags(self._features(coeffs))[:, : self.bits_per_block]
-        read = self._read_tag(coeffs, dither)
-        return (expected != read).sum(axis=1)
+        wrong = (self._cell_tags(coeffs, cells, slot, n_cells, mac) != self._read_tag(coeffs, dither)).sum(axis=1)
+        return np.bincount(cells, weights=wrong, minlength=n_cells).astype(np.int64)
 
     @staticmethod
     def _planes(image: np.ndarray) -> tuple[np.ndarray, bool]:
@@ -353,10 +434,11 @@ class SemiFragileWatermark:
     @staticmethod
     def _check_size(shape: tuple[int, int]) -> None:
         h, w = shape
-        if h % BLOCK or w % BLOCK:
-            raise ValueError(f"image side must be a multiple of {BLOCK}, got {h} x {w}")
-        if h < BLOCK or w < BLOCK:
-            raise ValueError(f"image must be at least {BLOCK} x {BLOCK}")
+        side = BLOCK * CELL
+        if h % side or w % side:
+            raise ValueError(f"image side must be a multiple of {side}, got {h} x {w}")
+        if h < side or w < side:
+            raise ValueError(f"image must be at least {side} x {side}")
 
     def embed(self, cover: np.ndarray) -> np.ndarray:
         """Watermark a grayscale ``(H, W)`` or colour ``(H, W, 3)`` uint8 image."""
@@ -385,7 +467,7 @@ class SemiFragileWatermark:
         planes, _ = self._planes(image)
         self._check_size(planes.shape[:2])
         h, w = planes.shape[:2]
-        grid = (h // BLOCK, w // BLOCK)
+        grid = (h // (BLOCK * CELL), w // (BLOCK * CELL))
         errors = np.zeros(grid, np.int64)
         for c in range(planes.shape[2]):
             errors = np.maximum(errors, self._check_plane(planes[..., c], c).reshape(grid))

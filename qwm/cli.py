@@ -564,7 +564,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--images", default=None, help="comma-separated image names (default: the offline set)")
     s.add_argument("--count", type=int, default=6, help="how many default images to use")
     s.add_argument("--size", type=int, default=256)
-    s.add_argument("--bits", default="1,4,8", help="comma-separated bits-per-block values to compare")
+    s.add_argument("--bits", default="2,4,8", help="comma-separated carrier bits per block; the cell tag is four times this")
     s.add_argument("--delta", type=float, default=None)
     s.add_argument("--design-quality", type=int, default=90)
     s.add_argument("--fraction", type=float, default=0.2, help="relative side length of the edited square")
@@ -602,8 +602,8 @@ def cmd_robust_study(args) -> int:
 
     from qwm.data import default_image_set, load_image
     from qwm.metrics.image import psnr, ssim
-    from qwm.robust import BLOCK, SemiFragileWatermark
-    from qwm.tamper import apply_manipulation
+    from qwm.robust import BLOCK, CELL, SemiFragileWatermark
+    from qwm.tamper import apply_manipulation, block_truth
 
     names = [n.strip() for n in args.images.split(",") if n.strip()] if args.images else default_image_set(offline=True)[: args.count]
     out = Path(args.out)
@@ -623,13 +623,13 @@ def cmd_robust_study(args) -> int:
             for kind in ("splice", "text_overlay", "blackout"):
                 edited, mask = apply_manipulation(kind, wm, np.random.default_rng(args.seed), donor, args.fraction)
                 res = scheme.verify(_jpeg(edited, 90))
-                grid = mask.reshape(mask.shape[0] // BLOCK, BLOCK, mask.shape[1] // BLOCK, BLOCK)
-                touched = grid.swapaxes(1, 2).any(axis=(2, 3))
+                touched = block_truth(mask, BLOCK * CELL)
                 caught.setdefault(kind, []).append(float(res.tamper_map[touched].mean()) if touched.any() else float("nan"))
                 alarms.setdefault(kind, []).append(float(res.tamper_map[~touched].mean()))
         row = {
             "bits_per_block": bits,
-            "forgery_probability": 2.0**-bits,
+            "tag_bits_per_cell": scheme.tag_bits,
+            "forgery_probability": scheme.forgery_probability,
             "psnr_db": float(np.mean(quality)),
             "ssim": float(np.mean(sharp)),
             **{f"false_alarms_jpeg_q{q}": float(np.mean(v)) for q, v in innocent.items()},
@@ -638,7 +638,7 @@ def cmd_robust_study(args) -> int:
         }
         rows.append(row)
         print(
-            f"bits={bits}  {row['psnr_db']:.2f} dB  SSIM {row['ssim']:.4f}  |  innocent JPEG "
+            f"bits={bits} (tag 2^-{row['tag_bits_per_cell']})  {row['psnr_db']:.2f} dB  SSIM {row['ssim']:.4f}  |  innocent JPEG "
             + " ".join(f"Q{q} {100 * row[f'false_alarms_jpeg_q{q}']:.2f}%" for q in (95, 90, 85, 75))
             + "  |  edits caught "
             + " ".join(f"{k} {100 * row['caught_' + k]:.1f}%" for k in ("splice", "text_overlay", "blackout"))

@@ -283,18 +283,18 @@ everywhere: the keyed scheme loses **31.5 %** of its blocks at quality 100 and *
 quality 95, and the photo can no longer be checked at all. The report calls this out as the
 reason the watermark cannot prove ownership after compression.
 
-`--mode semifragile` (new in 3.3) closes that gap. Each 8 x 8 block carries a keyed tag of its
-own coarse content, written into mid-frequency DCT coefficients by dithered quantisation index
-modulation; the tag is the same `ToeplitzMAC` the fragile schemes use, so a changed block still
-passes only with probability `2^-bits`. Six 256 x 256 photographs, four tag bits per block:
+`--mode semifragile` (new in 3.3) closes that gap. Each 16 x 16 cell carries a keyed tag of
+its own coarse content, written into mid-frequency DCT coefficients by dithered quantisation
+index modulation. The tag is the same `ToeplitzMAC` the fragile schemes use, and the cell's
+four blocks share it, so eight carriers per block give a 32-bit tag. Six 256 x 256 photographs:
 
-| | innocent JPEG Q95 | Q90 | Q85 | Q75 |
-|---|---|---|---|---|
-| blocks reported | 0.15 % | 0.59 % | 0.91 % | 1.64 % |
+| carrier bits per block | cell tag | quality | innocent JPEG Q95 | Q90 | Q85 | Q75 | a spliced cell caught |
+|---|---|---|---|---|---|---|---|
+| 2 | `2^-8`  | 41.97 dB | 0.00 % | 0.00 % | 0.13 % | 0.33 % | 100 % |
+| 4 | `2^-16` | 39.80 dB | 0.00 % | 0.00 % | 0.13 % | 0.65 % | 100 % |
+| 8 | `2^-32` | 35.08 dB | 0.07 % | 0.39 % | 0.78 % | 2.15 % | 100 % |
 
-and after an edit followed by a quality-90 save, the blocks the edit touched are caught
-**94 %** of the time for a spliced object, **90 %** for written text and
-**92 %** for an erased region, at **38.29 dB**.
+Written text is caught in 94 % of the cells it touches and an erased region in 100 %.
 
 ```bash
 qwm embed camera --mode semifragile --key "my secret" --nonce img-001 -o wm.png
@@ -302,11 +302,10 @@ qwm verify wm.png --mode semifragile --key "my secret" --nonce img-001 --overlay
 qwm robust-study                      # reproduces the table above
 ```
 
-Two knobs, both measured: `--bits-per-block` trades picture quality against how surely a
-changed block is caught, and `--delta` (or `--design-quality`) trades picture quality against
-how hard a JPEG save the mark survives. One limitation is documented and reported: a block of
-pure black or pure white cannot hold a coefficient, so images with large saturated areas raise
-more false alarms than photographs do.
+The price of surviving compression is coarser localisation: 16 x 16 cells instead of the
+fragile scheme's 2 x 2 blocks. One limitation is documented and reported: a block of pure
+black or pure white cannot hold a coefficient, so it is given headroom first, and anything
+that still cannot be settled is counted in `unsettled_blocks`.
 
 ### 2. Hardware-efficient circuits (`qwm resources`, `qwm nisq`)
 

@@ -7,41 +7,41 @@ still finds a real edit. This closes the limitation the project's own report sta
 watermark "cannot prove who owns an image after the image has been compressed or filtered".
 
 - **New semi-fragile keyed scheme** ([`qwm/robust.py`](qwm/robust.py), `SemiFragileWatermark`,
-  `qwm embed --mode semifragile`). Every 8 x 8 block carries a keyed tag of its own coarse
-  content, written into mid-frequency DCT coefficients by dithered quantisation index
-  modulation. Verification stays blind: the key and the nonce are enough.
+  `qwm embed --mode semifragile`). Each 16 x 16 cell (a 2 x 2 group of 8 x 8 blocks) carries a
+  keyed tag of its own coarse content, written into mid-frequency DCT coefficients by dithered
+  quantisation index modulation. Verification stays blind: the key and the nonce are enough.
   - It keeps the project's security argument rather than inventing a new one: the tag is the
-    existing `ToeplitzMAC` over a SHAKE-256 keystream, so a changed block still passes only
-    with probability `2 ** -bits_per_block`.
+    existing `ToeplitzMAC` over a SHAKE-256 keystream. The four blocks of a cell share one tag,
+    so eight carriers per block give a **32-bit tag** and a forgery bound of `2 ** -32`, and
+    changing any single block breaks its cell.
   - The dither comes from the key as well. Without it the decision boundary can land exactly
     on JPEG's own reconstruction grid, which produced a stubborn ~11 % error floor at some
     step sizes during development; with it the floor disappears at every step.
 - **Measured** (`qwm robust-study`, six 256 x 256 photographs, `results/robust/semifragile.json`):
 
-  | tag bits per block | picture quality | innocent JPEG Q95 | Q90 | Q85 | Q75 | a spliced block is caught |
-  |---|---|---|---|---|---|---|
-  | 1 | 40.58 dB | 0.07 % | 0.18 % | 0.26 % | 0.41 % | 49.1 % |
-  | 4 | 38.29 dB | 0.15 % | 0.59 % | 0.91 % | 1.64 % | 94.3 % |
-  | 8 | 31.34 dB | 0.67 % | 1.12 % | 1.33 % | 2.18 % | 98.8 % |
+  | carrier bits per block | cell tag | picture quality | innocent JPEG Q95 | Q90 | Q85 | Q75 | a spliced cell caught |
+  |---|---|---|---|---|---|---|---|
+  | 2 | `2^-8`  | 41.97 dB | 0.00 % | 0.00 % | 0.13 % | 0.33 % | 100 % |
+  | 4 | `2^-16` | 39.80 dB | 0.00 % | 0.00 % | 0.13 % | 0.65 % | 100 % |
+  | 8 | `2^-32` | 35.08 dB | 0.07 % | 0.39 % | 0.78 % | 2.15 % | 100 % |
 
+  Written text is caught in 94 % of the cells it touches and an erased region in 100 %.
   For comparison, the existing fragile keyed scheme loses 31.5 % of its blocks at JPEG quality
   100 and 98.9 % at quality 95, so it cannot be checked at all after any lossy save.
-- **The two knobs are measured, not guessed.** `bits_per_block` trades picture quality against
-  how surely a changed block is caught, exactly as the fragile scheme's eight bits do.
-  `delta` trades picture quality against how hard a JPEG save the mark survives, and
-  `recommended_delta()` picks one from the JPEG table for the coefficients actually used.
-- **Honest limitation, documented and reported.** A saturated block (a large area of pure black
-  or white) cannot hold a coefficient, because storing the block as 8-bit pixels clips it back.
-  The embedding now repeats itself until such blocks read back correctly, which cut the false
-  alarms of `astronaut` (13 % pure black) from 7.4 % to 0.9 % after a quality-95 save, but they
-  stay near their boundary and a harder save still pushes some over.
-  `SemiFragileWatermark.unsettled_blocks` reports the ones that could not be settled.
-- Colour images are supported, as in the other keyed schemes; a block fails if it fails in any channel.
+- **The two knobs are measured, not guessed.** `bits_per_block` sets the strength of the cell
+  tag, `delta` sets how hard a JPEG save the mark survives, and `recommended_delta()` picks a
+  step from the JPEG quantisation table for the carriers that are actually used.
+- **Saturated blocks are handled, and the residue is reported.** A block of pure black or white
+  cannot hold a coefficient, because storing the block as 8-bit pixels clips it back. A trial
+  embedding finds exactly those blocks and gives them a few levels of headroom, and the
+  embedding then repeats until they read back correctly. That brings `astronaut`, 13 % of whose
+  pixels are the pure black of space, down to the same zero false alarms as the other
+  photographs. `SemiFragileWatermark.unsettled_blocks` reports anything still unsettled.
+- Colour images are supported, as in the other keyed schemes; a cell fails if it fails in any channel.
 - `qwm robust-study` reproduces the table above. New CLI options `--bits-per-block`, `--delta`
   and `--design-quality`.
 - Stays on the light path: `qwm/robust.py` needs NumPy alone, so it works in the browser build.
 - 9 new tests (228 in all), coverage 87.8 %.
-
 
 ## 3.2.0
 
