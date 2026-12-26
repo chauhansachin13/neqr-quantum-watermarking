@@ -70,10 +70,14 @@ def cmd_demo(args) -> int:
     return 0
 
 
-KEYED_MODES = ("keyed", "keyed-opt", "recovery", "recovery-dual")
+KEYED_MODES = ("keyed", "keyed-opt", "recovery", "recovery-dual", "semifragile")
 
 
-def _keyed_scheme(mode: str, key: str | None, nonce: str):
+#: block side of each keyed scheme, used for the tamper overlay
+KEYED_BLOCK = {"keyed": 2, "keyed-opt": 2, "recovery": 4, "recovery-dual": 8, "semifragile": 8}
+
+
+def _keyed_scheme(mode: str, key: str | None, nonce: str, args=None):
     from qwm.secure import (
         DualPartnerSelfRecoveringWatermark,
         SecureWatermark,
@@ -88,6 +92,16 @@ def _keyed_scheme(mode: str, key: str | None, nonce: str):
         return SecureWatermark(key, nonce, optimize=True)
     if mode == "recovery":
         return SelfRecoveringWatermark(key, nonce)
+    if mode == "semifragile":
+        from qwm.robust import SemiFragileWatermark
+
+        return SemiFragileWatermark(
+            key,
+            nonce,
+            bits_per_block=getattr(args, "bits_per_block", 4) or 4,
+            delta=getattr(args, "delta", None),
+            design_quality=getattr(args, "design_quality", 90) or 90,
+        )
     return DualPartnerSelfRecoveringWatermark(key, nonce)
 
 
@@ -100,7 +114,7 @@ def cmd_embed(args) -> int:
     size = None if (args.size == 0 or (args.size is None and is_file)) else (args.size or 256)
     cover = load_image_preserve(args.image, size=size, allow_color=(args.mode in KEYED_MODES))
     if args.mode in KEYED_MODES:
-        watermarked, wb = _keyed_scheme(args.mode, args.key, args.nonce).embed(cover), None
+        watermarked, wb = _keyed_scheme(args.mode, args.key, args.nonce, args).embed(cover), None
     else:
         watermarked, wb = embed_image(cover, mode=args.mode)
     out = save_image(watermarked, args.output)
@@ -113,6 +127,8 @@ def cmd_embed(args) -> int:
         print("tip: pass --save-watermark wb.npy to verify later, or use --mode keyed-opt / recovery-dual for blind verification")
     elif args.mode in KEYED_MODES:
         print("blind scheme: verification needs only the key and nonce (no reference bits)")
+        if args.mode == "semifragile":
+            print("semi-fragile: an innocent JPEG save above the design quality still verifies; a local edit does not")
     return 0
 
 
@@ -132,10 +148,10 @@ def cmd_verify(args) -> int:
         block = 2
         res = None
     else:
-        scheme = _keyed_scheme(args.mode, args.key, args.nonce)
-        if args.mode in ("keyed", "keyed-opt"):
+        scheme = _keyed_scheme(args.mode, args.key, args.nonce, args)
+        if args.mode in ("keyed", "keyed-opt", "semifragile"):
             res = scheme.verify(img)
-            tamper, block = res.tamper_map, 2
+            tamper, block = res.tamper_map, KEYED_BLOCK[args.mode]
         elif args.mode == "recovery":
             res = scheme.recover(img)
             tamper, block = res.tamper_map, 4
@@ -447,9 +463,10 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("embed", help="watermark an image (supports color RGB images in keyed/recovery modes)")
     s.add_argument("image", help="image name (lena, baboon, camera, ...) or path")
     s.add_argument("-o", "--output", default="watermarked.png")
-    s.add_argument("--mode", choices=("paper", "lsb", "opap", "keyed", "keyed-opt", "recovery", "recovery-dual"), default="paper", help="paper/lsb/opap = base scheme; keyed*/recovery* = proposed blind schemes")
-    s.add_argument("--key", help="secret key (keyed / recovery modes)")
-    s.add_argument("--nonce", default="", help="per-image nonce, e.g. an image ID (keyed / recovery modes)")
+    s.add_argument("--mode", choices=("paper", "lsb", "opap") + KEYED_MODES, default="paper", help="paper/lsb/opap = base scheme; keyed*/recovery* = proposed blind schemes; semifragile = survives mild JPEG")
+    s.add_argument("--key", help="secret key (keyed / recovery / semifragile modes)")
+    s.add_argument("--nonce", default="", help="per-image nonce, e.g. an image ID (keyed / recovery / semifragile modes)")
+    _semifragile_options(s)
     s.add_argument("--size", type=int, default=None, help="resize to NxN (default: 256 for named samples, native size for local files; 0=native)")
     s.add_argument("--save-watermark", help="save the generated watermark bits as .npy (base scheme)")
     s.set_defaults(func=cmd_embed)
@@ -462,6 +479,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--reference", help=".npy file with reference watermark bits (for lsb/opap modes)")
     s.add_argument("--overlay", help="write the image with failed blocks highlighted")
     s.add_argument("--recovered", help="recovery mode: write the repaired image")
+    _semifragile_options(s)
     s.set_defaults(func=cmd_verify)
 
     s = sub.add_parser("extract", help="extract the watermark bits from a watermarked image")
@@ -542,6 +560,19 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--out", type=Path, default=DEFAULT_OUT / "classifier" / "benchmark")
     s.set_defaults(func=cmd_classifier_benchmark)
 
+    s = sub.add_parser("robust-study", help="semi-fragile study: innocent JPEG must pass, a local edit must not")
+    s.add_argument("--images", default=None, help="comma-separated image names (default: the offline set)")
+    s.add_argument("--count", type=int, default=6, help="how many default images to use")
+    s.add_argument("--size", type=int, default=256)
+    s.add_argument("--bits", default="1,4,8", help="comma-separated bits-per-block values to compare")
+    s.add_argument("--delta", type=float, default=None)
+    s.add_argument("--design-quality", type=int, default=90)
+    s.add_argument("--fraction", type=float, default=0.2, help="relative side length of the edited square")
+    s.add_argument("--key", default="study-key")
+    s.add_argument("--seed", type=int, default=3)
+    s.add_argument("--out", default="results/robust")
+    s.set_defaults(func=cmd_robust_study)
+
     s = sub.add_parser("paper-checks", help="consistency checks of reported numbers (Table 9, PSNR bound)")
     s.add_argument("--out", type=Path, default=DEFAULT_OUT / "paper_checks")
     s.set_defaults(func=cmd_paper_checks)
@@ -556,6 +587,75 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("download-images", help="download the standard grayscale test images")
     s.set_defaults(func=cmd_download)
     return p
+
+
+def _semifragile_options(parser) -> None:
+    """Options of the semi-fragile mode (ignored by the other modes)."""
+    parser.add_argument("--bits-per-block", type=int, default=4, help="semifragile: tag bits per 8x8 block; a changed block is caught with probability 1-2^-bits (default 4)")
+    parser.add_argument("--delta", type=float, default=None, help="semifragile: carrier step; higher survives harder JPEG and costs picture quality (default: from --design-quality)")
+    parser.add_argument("--design-quality", type=int, default=90, help="semifragile: the mildest JPEG quality the mark should survive (default 90)")
+
+
+def cmd_robust_study(args) -> int:
+    """Measure the semi-fragile scheme: innocent JPEG must pass, a local edit must not."""
+    import numpy as np
+
+    from qwm.data import default_image_set, load_image
+    from qwm.metrics.image import psnr, ssim
+    from qwm.robust import BLOCK, SemiFragileWatermark
+    from qwm.tamper import apply_manipulation
+
+    names = [n.strip() for n in args.images.split(",") if n.strip()] if args.images else default_image_set(offline=True)[: args.count]
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    donor = load_image("baboon", args.size)
+    rows = []
+    for bits in [int(b) for b in str(args.bits).split(",")]:
+        quality, sharp, innocent, caught, alarms = [], [], {}, {}, {}
+        for name in names:
+            cover = load_image(name, args.size)
+            scheme = SemiFragileWatermark(args.key, name, bits_per_block=bits, delta=args.delta, design_quality=args.design_quality)
+            wm = scheme.embed(cover)
+            quality.append(psnr(cover, wm))
+            sharp.append(ssim(cover, wm))
+            for q in (95, 90, 85, 75):
+                innocent.setdefault(q, []).append(scheme.verify(_jpeg(wm, q)).tampered_fraction)
+            for kind in ("splice", "text_overlay", "blackout"):
+                edited, mask = apply_manipulation(kind, wm, np.random.default_rng(args.seed), donor, args.fraction)
+                res = scheme.verify(_jpeg(edited, 90))
+                grid = mask.reshape(mask.shape[0] // BLOCK, BLOCK, mask.shape[1] // BLOCK, BLOCK)
+                touched = grid.swapaxes(1, 2).any(axis=(2, 3))
+                caught.setdefault(kind, []).append(float(res.tamper_map[touched].mean()) if touched.any() else float("nan"))
+                alarms.setdefault(kind, []).append(float(res.tamper_map[~touched].mean()))
+        row = {
+            "bits_per_block": bits,
+            "forgery_probability": 2.0**-bits,
+            "psnr_db": float(np.mean(quality)),
+            "ssim": float(np.mean(sharp)),
+            **{f"false_alarms_jpeg_q{q}": float(np.mean(v)) for q, v in innocent.items()},
+            **{f"caught_{k}": float(np.nanmean(v)) for k, v in caught.items()},
+            **{f"false_alarms_{k}": float(np.mean(v)) for k, v in alarms.items()},
+        }
+        rows.append(row)
+        print(
+            f"bits={bits}  {row['psnr_db']:.2f} dB  SSIM {row['ssim']:.4f}  |  innocent JPEG "
+            + " ".join(f"Q{q} {100 * row[f'false_alarms_jpeg_q{q}']:.2f}%" for q in (95, 90, 85, 75))
+            + "  |  edits caught "
+            + " ".join(f"{k} {100 * row['caught_' + k]:.1f}%" for k in ("splice", "text_overlay", "blackout"))
+        )
+    path = out / "semifragile.json"
+    path.write_text(json.dumps({"images": names, "size": args.size, "rows": rows}, indent=1) + "\n")
+    print(f"written to {path}")
+    return 0
+
+
+def _jpeg(image, quality: int):
+    import cv2
+
+    ok, buf = cv2.imencode(".jpg", image, [int(cv2.IMWRITE_JPEG_QUALITY), int(quality)])
+    if not ok:
+        raise RuntimeError("JPEG encoding failed")
+    return cv2.imdecode(buf, cv2.IMREAD_COLOR if image.ndim == 3 else cv2.IMREAD_GRAYSCALE)
 
 
 def main(argv=None) -> int:

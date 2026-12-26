@@ -1,5 +1,48 @@
 # Changelog
 
+## 3.3.0
+
+The first piece of Dissertation Part-2: a watermark that survives an innocent JPEG save and
+still finds a real edit. This closes the limitation the project's own report states, that the
+watermark "cannot prove who owns an image after the image has been compressed or filtered".
+
+- **New semi-fragile keyed scheme** ([`qwm/robust.py`](qwm/robust.py), `SemiFragileWatermark`,
+  `qwm embed --mode semifragile`). Every 8 x 8 block carries a keyed tag of its own coarse
+  content, written into mid-frequency DCT coefficients by dithered quantisation index
+  modulation. Verification stays blind: the key and the nonce are enough.
+  - It keeps the project's security argument rather than inventing a new one: the tag is the
+    existing `ToeplitzMAC` over a SHAKE-256 keystream, so a changed block still passes only
+    with probability `2 ** -bits_per_block`.
+  - The dither comes from the key as well. Without it the decision boundary can land exactly
+    on JPEG's own reconstruction grid, which produced a stubborn ~11 % error floor at some
+    step sizes during development; with it the floor disappears at every step.
+- **Measured** (`qwm robust-study`, six 256 x 256 photographs, `results/robust/semifragile.json`):
+
+  | tag bits per block | picture quality | innocent JPEG Q95 | Q90 | Q85 | Q75 | a spliced block is caught |
+  |---|---|---|---|---|---|---|
+  | 1 | 40.58 dB | 0.07 % | 0.18 % | 0.26 % | 0.41 % | 49.1 % |
+  | 4 | 38.29 dB | 0.15 % | 0.59 % | 0.91 % | 1.64 % | 94.3 % |
+  | 8 | 31.34 dB | 0.67 % | 1.12 % | 1.33 % | 2.18 % | 98.8 % |
+
+  For comparison, the existing fragile keyed scheme loses 31.5 % of its blocks at JPEG quality
+  100 and 98.9 % at quality 95, so it cannot be checked at all after any lossy save.
+- **The two knobs are measured, not guessed.** `bits_per_block` trades picture quality against
+  how surely a changed block is caught, exactly as the fragile scheme's eight bits do.
+  `delta` trades picture quality against how hard a JPEG save the mark survives, and
+  `recommended_delta()` picks one from the JPEG table for the coefficients actually used.
+- **Honest limitation, documented and reported.** A saturated block (a large area of pure black
+  or white) cannot hold a coefficient, because storing the block as 8-bit pixels clips it back.
+  The embedding now repeats itself until such blocks read back correctly, which cut the false
+  alarms of `astronaut` (13 % pure black) from 7.4 % to 0.9 % after a quality-95 save, but they
+  stay near their boundary and a harder save still pushes some over.
+  `SemiFragileWatermark.unsettled_blocks` reports the ones that could not be settled.
+- Colour images are supported, as in the other keyed schemes; a block fails if it fails in any channel.
+- `qwm robust-study` reproduces the table above. New CLI options `--bits-per-block`, `--delta`
+  and `--design-quality`.
+- Stays on the light path: `qwm/robust.py` needs NumPy alone, so it works in the browser build.
+- 9 new tests (228 in all), coverage 87.8 %.
+
+
 ## 3.2.0
 
 PhotoShield now runs anywhere: in the browser with nothing to install, and on Windows, macOS and Linux with one double-click.

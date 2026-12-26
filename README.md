@@ -4,7 +4,7 @@
 [![Live demo](https://github.com/chauhansachin13/neqr-quantum-watermarking/actions/workflows/pages.yml/badge.svg)](https://chauhansachin13.github.io/neqr-quantum-watermarking/)
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/)
 [![Qiskit](https://img.shields.io/badge/qiskit-%E2%89%A51.0-6929c4.svg)](https://qiskit.org/)
-[![Version](https://img.shields.io/badge/version-3.2-black.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-3.3-black.svg)](CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
 **Try it now, nothing to install: [open PhotoShield in your browser](https://chauhansachin13.github.io/neqr-quantum-watermarking/).**
@@ -29,7 +29,8 @@ limitations and future-work list:
 * a **NISQ feasibility study** including **ALAP-scheduled T1/T2 thermal relaxation + idle decoherence** on IBM-style lattices;
 * a **162-d multi-domain forensic classifier** with calibrated open-set OOD detection;
 * consistency checks of reported numbers;
-* **PhotoShield**, an upload-first web app: protect a photo, edit it, and see the edit found and repaired.
+* **PhotoShield**, an upload-first web app: protect a photo, edit it, and see the edit found and repaired;
+* a **semi-fragile** scheme (new in 3.3) that survives an innocent JPEG save and still locates a real edit.
 
 Everything runs on classical hardware. No quantum advantage is claimed.
 
@@ -274,6 +275,38 @@ If the base scheme is checked blindly (recomputing its content code from the
 received image), it flags 98.3 % of *untouched* blocks.
 
 <p align="center"><img src="results/tamper/tamper_gallery.jpg" width="100%" alt="tamper localisation and self-recovery gallery"></p>
+
+### 1b. Surviving an innocent JPEG save (`qwm robust-study`)
+
+Every scheme above is fragile on purpose, so re-saving the photo as JPEG destroys the mark
+everywhere: the keyed scheme loses **31.5 %** of its blocks at quality 100 and **98.9 %** at
+quality 95, and the photo can no longer be checked at all. The report calls this out as the
+reason the watermark cannot prove ownership after compression.
+
+`--mode semifragile` (new in 3.3) closes that gap. Each 8 x 8 block carries a keyed tag of its
+own coarse content, written into mid-frequency DCT coefficients by dithered quantisation index
+modulation; the tag is the same `ToeplitzMAC` the fragile schemes use, so a changed block still
+passes only with probability `2^-bits`. Six 256 x 256 photographs, four tag bits per block:
+
+| | innocent JPEG Q95 | Q90 | Q85 | Q75 |
+|---|---|---|---|---|
+| blocks reported | 0.15 % | 0.59 % | 0.91 % | 1.64 % |
+
+and after an edit followed by a quality-90 save, the blocks the edit touched are caught
+**94 %** of the time for a spliced object, **90 %** for written text and
+**92 %** for an erased region, at **38.29 dB**.
+
+```bash
+qwm embed camera --mode semifragile --key "my secret" --nonce img-001 -o wm.png
+qwm verify wm.png --mode semifragile --key "my secret" --nonce img-001 --overlay map.png
+qwm robust-study                      # reproduces the table above
+```
+
+Two knobs, both measured: `--bits-per-block` trades picture quality against how surely a
+changed block is caught, and `--delta` (or `--design-quality`) trades picture quality against
+how hard a JPEG save the mark survives. One limitation is documented and reported: a block of
+pure black or pure white cannot hold a coefficient, so images with large saturated areas raise
+more false alarms than photographs do.
 
 ### 2. Hardware-efficient circuits (`qwm resources`, `qwm nisq`)
 
@@ -525,6 +558,7 @@ qwm/
   paper_checks.py      v2: Fuchs-van de Graaf check of Table 9, PSNR bounds at 2 bpp
   studies.py           v2/v3: tamper / NISQ / thermal / classifier / consistency study runners
   arith.py             integer reference of the adder and subtractor (no Qiskit; used by watermark/ and gates/)
+  robust.py            v3.3: semi-fragile keyed scheme that survives an innocent JPEG save (NumPy only)
   metrics/ attacks.py classifier/ resources.py experiments.py cli.py
   web/                 PhotoShield: stdlib HTTP server + static single-page app (qwm ui / qwm serve);
                        browser.py is the server-free bridge of the live demo
@@ -557,6 +591,8 @@ What the tests cover:
   CLI, and web-server endpoints.
 * **Live demo:** the server-free bridge, the main flows with every heavy
   library blocked, and the SSIM against scikit-image's.
+* **Semi-fragile scheme:** innocent JPEG tolerated, local edits still located,
+  the wrong key rejected, colour images, and the NumPy-only import path.
 
 CI runs all of this on Linux (Python 3.10, 3.12, 3.13), Windows and macOS,
 runs the start files on the three systems, and builds the live demo and runs
