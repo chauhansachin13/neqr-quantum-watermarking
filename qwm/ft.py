@@ -63,7 +63,8 @@ module's 2,144 -- **1.02x**, near enough the same number.
 
 The real distinction is ancillas, not synthesis quality.  Transpiling a bare
 :class:`~qiskit.circuit.library.MCXGate` with no free qubits forces generic
-rotation synthesis -- 1905 T at three controls, 91x the ladder -- but give the
+rotation synthesis -- 1905 T at three controls on the Qiskit pinned here, some
+90x the ladder, and the gap widens with width -- but give the
 transpiler the ``n - 2`` ancillas :func:`mcx_ladder` uses and it finds exactly
 ``8n - 9``, the same construction, for every width from 3 to 8 controls.  What
 this module's hand expansion buys is therefore an explicit, auditable ancilla
@@ -459,6 +460,7 @@ def run_study(
     image_sizes=((256, 256),),
     key: str = "ft-demo-key",
     nonce: str = "block",
+    image_circuit: tuple[str, str] = ("keyed", "embedding"),
 ) -> FTStudy:
     """T-count every block circuit and cost it at each physical error rate."""
     from qwm.nisq import block_tasks
@@ -499,7 +501,10 @@ def run_study(
             row["family"] = task.family
             row["stage"] = task.stage
             study.circuits.append(row)
-            if task.family == "keyed" and task.stage == "embedding":
+            # keyed embedding by default: it is the circuit that does the
+            # protecting, so it is the one a whole-image figure should describe.
+            # Pass image_circuit to cost a different family over an image.
+            if (task.family, task.stage) == image_circuit:
                 for h, w in image_sizes:
                     for serial in (True, False):
                         study.images.append(estimate_image(row, model, h, w, serial=serial))

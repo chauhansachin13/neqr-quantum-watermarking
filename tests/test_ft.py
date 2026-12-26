@@ -337,3 +337,15 @@ def test_the_logical_qubit_count_reconciles_with_the_published_circuit_sizes():
         row = estimate_circuit(f"{task.family} {task.stage}", task.circuit, model)
         assert row["logical_qubits"] == row["circuit_qubits"] + row["expansion_ancillas"]
         assert row["circuit_qubits"] == task.circuit.num_qubits
+
+
+def test_a_whole_image_can_be_costed_with_a_circuit_other_than_the_default():
+    """The image figure was pinned to keyed embedding with no way to ask for another."""
+    from qwm.ft import run_study
+
+    keyed = run_study(physical_errors=(1e-3,), image_sizes=((64, 64),))
+    lean = run_study(physical_errors=(1e-3,), image_sizes=((64, 64),), image_circuit=("lean", "extraction"))
+    assert keyed.images and lean.images
+    assert lean.images[0]["seconds"] < keyed.images[0]["seconds"], (
+        "lean extraction is 55 T against keyed embedding's 368, so it must cost less time"
+    )
