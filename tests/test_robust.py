@@ -472,7 +472,7 @@ def test_the_second_partner_map_is_keyed_independently_of_the_first():
         # under the slip the same permutation places column r of p2
         predicted = [perm[k] * wb + (r + wb // 2) % wb for k in range(hb)]
         actual = [int(p2[k * wb + r]) for k in range(hb)]
-        hits += sum(a == b for a, b in zip(predicted, actual))
+        hits += sum(a == b for a, b in zip(predicted, actual, strict=True))
     total = hb * wb
     assert hits < 0.2 * total, (
         f"p2 is predictable from p1: {hits} of {total} entries match the prediction "
