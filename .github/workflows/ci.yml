@@ -55,6 +55,7 @@ jobs:
           qwm embed camera --mode keyed --key ci-key --nonce ci -o _ci/qwm/keyed.png
           qwm verify _ci/qwm/keyed.png --mode keyed --key ci-key --nonce ci
           qwm tamper-study --images camera,coins,moon --repeats 1 --out _ci/qwm/tamper
+          qwm ft --physical-errors 1e-3,1e-4 --images 64x64 --out _ci/qwm/ft
           python -c "import json, threading, urllib.request; from qwm.web.server import make_server; h,_=make_server('127.0.0.1',0,prepare_classifier=False); t=threading.Thread(target=h.serve_forever,daemon=True); t.start(); r=json.loads(urllib.request.urlopen(f'http://127.0.0.1:{h.server_address[1]}/api/health').read()); h.shutdown(); assert r['status']=='ok' and r['version']"
 
   launcher:

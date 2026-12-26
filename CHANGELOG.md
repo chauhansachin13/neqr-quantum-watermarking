@@ -1,5 +1,42 @@
 # Changelog
 
+## 3.6.0
+
+Dissertation Part-2, fourth piece: **what the scheme would cost on an
+error-corrected machine.** [3.5.0](#350) and before measured what today's
+hardware cannot do; this puts a checkable figure on the alternative, and the
+figure is unremarkable — about **39,000 physical qubits for two minutes** to
+protect one 256×256 photo at today's 10⁻³ error rate.
+
+- **New `qwm ft`** ([`qwm/ft.py`](qwm/ft.py)): prices every block circuit in T
+  gates, derives a surface-code distance against a 1 % failure budget for the
+  whole job, and reports physical qubits and wall-clock time per circuit and
+  per image. Results in
+  [`results/ft/ft_resources.json`](results/ft/ft_resources.json); method,
+  assumptions and omissions in the module docstring and README section 3b.
+- **The multi-controlled-X price was wrong, and is now derived.** `2(n − 2)` of
+  a ladder's Toffolis are exact compute/uncompute mirrors, so each may be a
+  relative-phase Toffoli at 4 T rather than 7: the price is `8n − 9`, not
+  `7(2n − 3)`. Qiskit's transpiler reaches exactly the same figure for 3 to 8
+  controls when given the ladder's ancillas, which is how it is checked.
+- **A claim this module used to make has been withdrawn.** An earlier draft said
+  the transpiler's default would overstate these circuits by two orders of
+  magnitude. It does not: multi-controlled X is 5 % of the T-count here and the
+  default lands within 2 % of this module. The 1905-T blowup is real but needs a
+  *bare* gate with no ancillas available. The dominant expansion is the
+  relative-phase Toffoli (59 %), and what matters about it is the pairing.
+- **Honest floors.** Magic state factories are not laid out, so qubit counts are
+  a floor (1.5–10× published overheads → roughly 58,000–390,000); the runtime is
+  a floor too, since the model distils nothing. Both are stated wherever a figure
+  is. The classical path does the same job in 9.5 ms, measured, and the module
+  says so.
+- **Guards on the estimator** — a non-positive error rate, an image too small to
+  hold a block, and unparseable `--physical-errors` / `--images` are refused
+  instead of producing a confidently wrong number; the two reasons a distance can
+  be missing (above threshold, or past the search limit) are told apart. The
+  factory multiplier now enters the union bound, not just the reported total.
+
+
 ## 3.5.0
 
 Dissertation Part-2, third piece, and the one the measurements pointed at: **the self-recovery

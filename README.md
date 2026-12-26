@@ -414,6 +414,48 @@ whole output register is exactly right.
 Details and caveats (for example, single-bit verdict outputs) are in
 [docs/IMPROVEMENTS.md](docs/IMPROVEMENTS.md#5-nisq-feasibility-qwm-nisq).
 
+### 3b. What it would take with error correction (`qwm ft`)
+
+Section 3 says these circuits need two-qubit errors 40–60× below today's
+hardware. The obvious follow-up is what an error-corrected machine would cost,
+and the answer is smaller than that gap suggests — error correction is what
+closes it.
+
+**Method.** Each block circuit is flattened to its reversible leaves and priced
+in T gates, because in the surface code Clifford gates are nearly free and every
+T needs a distilled magic state. A logical patch costs 2*d*² physical qubits;
+the logical error per patch per round is modelled as 0.1·(p/p_th)^((d+1)/2) with
+p_th = 10⁻², one T is consumed per *d* rounds of error correction, and a round
+takes 1 µs. The code distance is the smallest odd *d* keeping the **whole job**
+inside a 1 % failure budget — for an image that means every block's
+patch-rounds, since one failed block is a failed image.
+
+| Protecting one 256×256 photo (keyed embedding) | p = 10⁻³ | p = 10⁻⁴ | p = 10⁻⁵ |
+|---|---|---|---|
+| Code distance | 21 | 11 | 7 |
+| Physical qubits (one machine, blocks in sequence) | **38,808** | 10,648 | 4,312 |
+| Time | **127 s** | 66 s | 42 s |
+| Physical qubits (one machine per block, all at once) | 636 M | 174 M | 70.6 M |
+
+* **Tens of thousands of qubits, not billions.** At today's 10⁻³ a single
+  distance-21 machine of about 39,000 physical data qubits would protect a photo
+  in roughly two minutes. For scale, Gidney and Ekerå's RSA-2048 estimate is 20
+  million physical qubits for 8 hours, on a job some 2,000× larger in Toffolis.
+* **These are floors, in two ways.** No magic state factory is laid out, so
+  published overheads of 1.5–10× put the real qubit count between about 58,000
+  and 390,000; and the model consumes one magic state every *d* rounds, the
+  fastest rate it allows, which leaves no rounds for distilling them.
+* **It still would not be worth running.** The classical path in this repository
+  watermarks the same photo in **9.5 ms**, measured. The estimate quantifies the
+  distance to a quantum machine; it does not argue for making the trip.
+* **Lean embedding needs no magic states at all** — it is pure Clifford, 0 T.
+* **Expansion matters less than it looks.** Multi-controlled X is 5 % of the
+  2,144 T across all eight circuits; relative-phase Toffolis are 59 %. Qiskit's
+  default reaches 2,191 T against this module's 2,144 — within 2 %. The famous
+  1905-T blowup for a 3-controlled X needs a *bare* gate with no free qubits:
+  given the `n − 2` ancillas the ladder uses, the transpiler finds the same
+  `8n − 9`, checked here for 3 through 8 controls.
+
 ### 4. AI-assisted attack classification: a stricter evaluation (`qwm classifier-benchmark`)
 
 | Features | Model | Random split (paper protocol) | Unseen cover images |

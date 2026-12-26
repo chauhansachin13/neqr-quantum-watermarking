@@ -1,4 +1,7 @@
+import json
+
 import numpy as np
+import pytest
 
 from qwm.cli import main
 from qwm.data import save_image
@@ -40,3 +43,24 @@ def test_attacks_offline(tmp_path):
 def test_quick_classifier(tmp_path):
     assert main(["classify", "--quick", "--images", "camera,coins", "--size", "64", "--samples-per-class", "5", "--folds", "2", "--out", str(tmp_path)]) == 0
     assert (tmp_path / "confusion_matrix.png").exists()
+
+
+def test_ft_command(tmp_path, capsys):
+    """The surface-code estimate runs end to end and writes what it printed."""
+    assert main(["ft", "--physical-errors", "1e-3", "--images", "64x64", "--out", str(tmp_path)]) == 0
+    out = capsys.readouterr().out
+    assert "physical" in out
+    payload = json.loads((tmp_path / "ft_resources.json").read_text())
+    assert payload["circuits"] and payload["images"]
+    # the JSON must agree with the figures the command printed
+    row = next(r for r in payload["images"] if r["layout"].startswith("one machine, blocks"))
+    assert f"{row['physical_qubits']:,}" in out
+    assert payload["model"]["threshold"] == 1e-2
+
+
+def test_ft_rejects_nonsense_arguments():
+    """A typo must be an argparse error, not a traceback out of the estimator."""
+    for bad in (["--physical-errors", "abc"], ["--physical-errors", "5"], ["--images", "256"], ["--images", "1x1"]):
+        with pytest.raises(SystemExit) as exc:
+            main(["ft", *bad])
+        assert exc.value.code == 2, bad

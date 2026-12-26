@@ -550,6 +550,12 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--out", type=Path, default=DEFAULT_OUT / "nisq")
     s.set_defaults(func=cmd_nisq)
 
+    s = sub.add_parser("ft", help="surface-code resource estimate: T-counts, code distance, physical qubits and runtime (v3)")
+    s.add_argument("--physical-errors", default="1e-3,1e-4,1e-5", type=_error_rate_list, help="comma separated physical error rates")
+    s.add_argument("--images", default="256x256", type=_image_size_list, help="comma separated image sizes, e.g. 256x256,512x512")
+    s.add_argument("--out", type=Path, default=DEFAULT_OUT / "ft")
+    s.set_defaults(func=cmd_ft)
+
     s = sub.add_parser("superposition", help="run true NEQR superposition PPB, Grover tamper search, and multi-block MPS verification (v3)")
     s.add_argument("--image", default="camera")
     s.add_argument("--key", default="superposition-demo-key")
@@ -756,6 +762,93 @@ def cmd_recovery_limit(args) -> int:
     }
     (out / "recovery_limit.json").write_text(json.dumps(payload, indent=2))
     print(f"written to {out / 'recovery_limit.json'}")
+    return 0
+
+
+def _error_rate_list(value: str) -> list[float]:
+    """Parse and check --physical-errors, so a typo is an argparse error not a traceback."""
+    out = []
+    for raw in (x.strip() for x in value.split(",")):
+        if not raw:
+            continue
+        try:
+            v = float(raw)
+        except ValueError:
+            raise argparse.ArgumentTypeError(f"{raw!r} is not a number") from None
+        if not 0 < v < 1:
+            raise argparse.ArgumentTypeError(f"a physical error rate must lie in (0, 1), got {raw}")
+        out.append(v)
+    if not out:
+        raise argparse.ArgumentTypeError("name at least one physical error rate, e.g. 1e-3")
+    return out
+
+
+def _image_size_list(value: str) -> list[tuple[int, int]]:
+    """Parse and check --images, e.g. '256x256,512x512'."""
+    out = []
+    for raw in (x.strip() for x in value.split(",")):
+        if not raw:
+            continue
+        parts = raw.lower().split("x")
+        if len(parts) != 2:
+            raise argparse.ArgumentTypeError(f"{raw!r} is not a size; write it as HEIGHTxWIDTH, e.g. 256x256")
+        try:
+            h, w = (int(v) for v in parts)
+        except ValueError:
+            raise argparse.ArgumentTypeError(f"{raw!r} is not a size; both sides must be whole numbers") from None
+        if h < 2 or w < 2:
+            raise argparse.ArgumentTypeError(f"{raw!r} is smaller than one 2x2 block, so there is nothing to estimate")
+        out.append((h, w))
+    if not out:
+        raise argparse.ArgumentTypeError("name at least one image size, e.g. 256x256")
+    return out
+
+
+def cmd_ft(args) -> int:
+    """Surface-code resource estimate for every block circuit."""
+    from qwm.ft import run_study
+
+    study = run_study(physical_errors=tuple(args.physical_errors), image_sizes=tuple(args.images))
+
+    print("multi-controlled X, expanded as a Toffoli ladder with clean ancillas")
+    for r in study.mcx_comparison:
+        print(f"  {r['controls']} controls -> {r['toffolis']:>2} Toffolis, {r['ladder_t']:>3} T, {r['ladder_ancillas']} ancillas")
+
+    print("\none 2x2 block, data patches only (no magic state factories)")
+    print("  'logical' = the circuit's own qubits plus the ancillas the MCX expansion needs,")
+    print("  so it exceeds the qubit column in results/nisq/nisq_resources.csv by that many")
+    for r in study.circuits:
+        d = r["code_distance"]
+        if not r["feasible"]:
+            print(f"  {r['circuit']:<24} p={r['physical_error']:.0e}  {r.get('infeasible_because', 'no code distance found')}")
+            continue
+        print(
+            f"  {r['circuit']:<24} p={r['physical_error']:.0e}  {r['logical_qubits']:>4} logical, "
+            f"{r['t_count']:>5} T  ->  d={d:<3} {r['physical_qubits']:>9,} physical, {r['seconds']:.3g} s"
+        )
+
+    print("\nprotecting one whole photo with the keyed embedding circuit")
+    for r in study.images:
+        if not r["feasible"]:
+            print(f"  {r['image']}  p={r['physical_error']:.0e}  not feasible")
+            continue
+        secs = r["seconds"]
+        t = f"{secs:.3g} s" if secs < 3600 else f"{secs / 3600:.3g} h"
+        print(
+            f"  {r['image']}  p={r['physical_error']:.0e}  {r['blocks']:,} blocks, d={r['code_distance']:<3} "
+            f"{r['physical_qubits']:>13,} physical, {t:>9}   ({r['layout']})"
+        )
+
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "model": study.model,
+        "mcx_comparison": study.mcx_comparison,
+        "circuits": study.circuits,
+        "images": study.images,
+    }
+    (out / "ft_resources.json").write_text(json.dumps(payload, indent=2))
+    print(f"\nwritten to {out / 'ft_resources.json'}")
     return 0
 
 
