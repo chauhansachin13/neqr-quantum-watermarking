@@ -349,3 +349,29 @@ def test_a_whole_image_can_be_costed_with_a_circuit_other_than_the_default():
     assert lean.images[0]["seconds"] < keyed.images[0]["seconds"], (
         "lean extraction is 55 T against keyed embedding's 368, so it must cost less time"
     )
+
+
+def test_the_ft_result_really_does_agree_with_the_nisq_result():
+    """The module's central framing claim, checked against the measured thresholds.
+
+    :mod:`qwm.ft` asserts that its answer and the NISQ study's do not disagree,
+    because error correction is what closes the gap NISQ measured.  An earlier
+    draft of this module asserted the opposite framing, so the claim is pinned
+    rather than left to prose.
+    """
+    import csv
+    from pathlib import Path
+
+    thresholds = Path("results/nisq/nisq_thresholds.csv")
+    if not thresholds.exists():  # pragma: no cover - results are committed
+        pytest.skip("NISQ results not generated")
+    needed = [float(r["p2_for_99pct"]) for r in csv.DictReader(thresholds.open()) if r.get("p2_for_99pct")]
+    strictest = min(needed)
+    assert strictest < 1e-3, "NISQ found these circuits need better than hardware offers"
+
+    # at that same physical error, error correction must beat the strictest
+    # threshold by a wide margin, or the two results would genuinely conflict
+    model = SurfaceCodeModel(physical_error=1e-3)
+    d = model.distance_for(44 * 16384, 368)
+    assert d is not None
+    assert model.logical_error(d) < strictest / 1000
