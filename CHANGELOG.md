@@ -21,19 +21,21 @@ coded.** Fixing that costs no payload bits at all and recovers most of the margi
   way. The key hides the map from someone who has only the key-less description, not from
   someone holding the marked file. Placement is a robustness measure, not a secret.
 
-  The old uniform derangement put a copy anywhere, including next door, so the chance that a
-  block *and both its partners* fell inside an edit spanning a fraction `a` of the image's
-  *side* was about `a ** 2`. Measured on a 32 x 32 block grid that is 6.1 % of the edited
-  blocks for a square half the image wide -- a quarter of its area -- matching `a ** 2` =
-  6.25 % to within a sixth of a percent. Every "edited side" figure below is a side, not an
-  area; a square of side 0.50 covers 25 % of the pixels.
+  The old uniform derangement put a copy anywhere, including next door, so for an edit
+  covering a fraction `f` of the image's **area** the chance that a block *and both its
+  partners* fell inside it was about `f ** 2`. Measured on a 32 x 32 block grid, a square
+  half the image wide covers `f` = 25 % of the area and orphans 6.3 % of the blocks it
+  touches, against `f ** 2` = 6.25 %. (An earlier draft of this entry wrote the model over
+  the *side* instead, where it is simply false: in side terms the rate is `s ** 4`.) Every
+  "edited side" figure in the table below is a side -- a square of side 0.50 covers a
+  quarter of the pixels.
 
 | edited side | repaired, uniform partners | repaired, spread | gain | a backup survived, uniform | spread | headroom left |
 |---|---|---|---|---|---|---|
 | 20 % | 29.47 dB | **30.07 dB** | **+0.60 dB** | 99.7 % | **100.0 %** | 1.19 -> **0.59 dB** |
-| 35 % | 25.97 dB | **27.59 dB** | **+1.61 dB** | 97.2 % | **100.0 %** | 2.07 -> **0.45 dB** |
-| 50 % | 25.73 dB | **28.12 dB** | **+2.40 dB** | 91.8 % | **99.9 %** | 3.10 -> **0.70 dB** |
-| 65 % | 24.26 dB | **25.04 dB** | **+0.79 dB** | 78.3 % | **87.7 %** | 5.10 -> **4.31 dB** |
+| 35 % | 25.97 dB | **27.59 dB** | **+1.62 dB** | 97.2 % | **100.0 %** | 2.07 -> **0.45 dB** |
+| 50 % | 25.73 dB | **28.11 dB** | **+2.39 dB** | 91.8 % | **99.9 %** | 3.10 -> **0.71 dB** |
+| 65 % | 24.24 dB | **25.40 dB** | **+1.15 dB** | 78.3 % | **88.2 %** | 5.11 -> **3.96 dB** |
 
   Coverage reaches 100 % for edits up to a third of the image, and the margin a better code
   could still add falls from 2.07 dB to 0.45 dB at that size. That is the measured answer to
@@ -41,21 +43,29 @@ coded.** Fixing that costs no payload bits at all and recovers most of the margi
 
 - **What it costs, including the case where it loses.** The `hb // 2` offset is public, and
   an attacker who knows it can shape an edit around it. Measured on a 32 x 32 grid over 24
-  keys, every shape covering a quarter of the grid:
+  keys, with every shape covering the same quarter of the area -- a first draft of this
+  table compared a quarter-area square against half-area bands, which flattered the result:
 
-  | edit shape, all a quarter of the grid | spread | uniform partners |
+  | edit shape, all a quarter of the area | spread | uniform partners |
   |---|---|---|
-  | one square | **0.0 %** | 6.1 % |
-  | one 16-row band | **0.0 %** | 25.0 % |
-  | two 8-row bands exactly 16 rows apart | 50.2 % | **24.6 %** |
-  | 16 single rows, each paired with r + 16 | 50.2 % | **24.6 %** |
+  | one square | **0.0 %** | 6.3 % |
+  | one 8-row band | **0.0 %** | 6.5 % |
+  | two 4-row bands exactly 16 rows apart | 23.9 % | **5.9 %** |
+  | 8 single rows, each paired with r + 16 | 23.9 % | **5.9 %** |
 
   So spreading wins outright against any ordinary edit -- a crop, a paste, a stripe -- and
-  loses by a factor of two against an edit built around the offset, because every block in
-  the first band keeps its primary copy in the second. A review found this; the first draft
-  of this entry claimed only an advantage. Denying recovery of one *chosen* block likewise
-  costs 63 blocks of a 32 x 32 grid where uniform partners would cost nearly everything.
-  `layout="random"` takes the old trade and reproduces every earlier number.
+  loses by a factor of **four** against an edit built around the offset, because every block
+  of the first band keeps its primary copy in the second. At half the area the same
+  comparison is 49.8 % against 24.7 %.
+
+- **Denying recovery of one chosen block costs three blocks, in both layouts.** An earlier
+  draft claimed 63 blocks for spread against "nearly everything" for uniform partners. Both
+  halves were wrong, for the reason two bullets up: the map is readable from the published
+  file, so an attacker blacks out the block and the two carriers it names and nothing more.
+  Measured, for both layouts: three blocks, 192 pixels, target reported edited and left to
+  the inpainter. Placement changes how an *accident* lands, not what a targeted attacker
+  must spend. `layout="random"` takes the old trade and reproduces every earlier number
+  bit for bit.
 
 - **Scattered edits are unchanged**, and the changelog says so rather than quoting only the
   contiguous case: 5.9 % of blocks lose both copies either way. Nothing about placement can
@@ -72,8 +82,8 @@ coded.** Fixing that costs no payload bits at all and recovers most of the margi
   file under the wrong layout into a loud failure (every block reported) rather than a
   silent repair from the wrong blocks, which measured 10.83 dB against 11.77 dB for leaving
   the edit alone. What does *not* depend on the layout is detection of an ordinary edit:
-  `_check` recomputes the tag from the block's own bits and never consults the map, so all
-  63 blocks of the targeted attack above are still reported.
+  `_check` recomputes the tag from the block's own bits and never consults the map, so every
+  block of the targeted attack above is still reported as edited.
 
 - **PhotoShield and the CLI keep reading 3.4.0 files.** The PNG side-car is now `v2` and
   records the layout; a `v1` file names none, so "check a saved photo" tries the old
@@ -96,9 +106,12 @@ coded.** Fixing that costs no payload bits at all and recovers most of the margi
 
 - **The guarantee, stated as the smallest edit that can orphan a block.** With copies spread
   and the repair column-preserving, no rectangle smaller than about a quarter of the grid can
-  cover a block together with both of its copies: 28.2 % on a 32 x 32 grid, 31.6 % on 16 x 16,
-  50.5 % on 97 x 2. With uniform partners the same figure is 0.3 % to 5.7 %. Before the second
-  fix the 32 x 32 figure was 4.3 %, because the swapped blocks were the weak ones.
+  cover a block together with both of its copies -- worst of 400 keys: 28.2 % on a 32 x 32
+  grid, 31.6 % on 16 x 16, 50.5 % on 97 x 2, 35.9 % on 13 x 3. With uniform partners the same
+  figure is 0.3 % to 5.7 %. The column-preserving repair is what lifts the narrow grids: before
+  it, 13 x 3 sat at 17.9 % and 97 x 2 at 25.3 %, while 32 x 32 barely moved (26.6 % to 28.2 %).
+  A draft of this entry put the pre-fix 32 x 32 figure at 4.3 %; that number does not
+  reproduce and was wrong.
 
 - **Two counting errors of its own, corrected.** The study reports over **seven** covers,
   not the eight first claimed: `default_image_set`'s parameter is an offline flag, not a

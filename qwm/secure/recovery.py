@@ -437,7 +437,10 @@ class DualPartnerSelfRecoveringWatermark:
         images protected before this release still verify unchanged.
         """
         base = f"recover8x8|{shape[0]}x{shape[1]}|ch{channel}"
-        return base if self.layout == "random" else f"{base}|{self.layout}"
+        # the layout goes in *front*: appending it would make the uniform layout's domain a
+        # strict prefix of the spread one, and this project's domain-separation test forbids
+        # that, because one scheme's sub-keys could then collide with another's main stream
+        return base if self.layout == "random" else f"{self.layout}|{base}"
 
     def _cropped_shape(self, shape: tuple[int, int]) -> tuple[int, int]:
         return (shape[0] // RBLOCK8) * RBLOCK8, (shape[1] // RBLOCK8) * RBLOCK8

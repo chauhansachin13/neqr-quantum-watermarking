@@ -187,23 +187,25 @@ def keyed_spread_partners(key, nonce, domain: str, hb: int, wb: int) -> tuple[np
     shaped around it.  Over 24 keys on a 32 x 32 grid, for edits all covering a quarter of
     the grid, the share of edited blocks left with no surviving copy is:
 
-    =========================================  ========  ==================
-    edit shape                                   spread   uniform partners
-    =========================================  ========  ==================
-    one square                                    0.0 %              6.1 %
-    one 16-row band                               0.0 %             25.0 %
-    two 8-row bands exactly 16 rows apart        50.2 %             24.6 %
-    16 single rows, each paired with ``r + 16``  50.2 %             24.6 %
-    =========================================  ========  ==================
+    ==========================================  ========  ==================
+    edit shape, all a quarter of the area         spread   uniform partners
+    ==========================================  ========  ==================
+    one square                                     0.0 %              6.3 %
+    one 8-row band                                 0.0 %              6.5 %
+    two 4-row bands exactly 16 rows apart         23.9 %              5.9 %
+    8 single rows, each paired with ``r + 16``    23.9 %              5.9 %
+    ==========================================  ========  ==================
 
-    Spreading wins outright against any ordinary edit and loses by a factor of two against
+    Spreading wins outright against any ordinary edit and loses by a factor of four against
     one built around the offset, because every block of the first band keeps its primary
-    copy in the second.  Denying recovery of one *chosen* block likewise costs 63 blocks of
-    a 32 x 32 grid, where uniform partners would cost nearly everything.  Detection is
-    unaffected either way: :meth:`~qwm.secure.recovery.DualPartnerSelfRecoveringWatermark._check`
-    recomputes a block's tag from its own bits and never consults this map, so every one of
-    those 63 blocks is still reported as edited.  (The tag *value* does depend on the
-    layout, which is why it is part of the MAC domain.)  Pass ``layout="random"`` to
+    copy in the second.  What it does not change is a targeted attacker's bill: since the
+    map is readable from the published file, denying recovery of one *chosen* block costs
+    three blocks -- the block and the two carriers it names -- under either layout.
+    Detection is unaffected either way:
+    :meth:`~qwm.secure.recovery.DualPartnerSelfRecoveringWatermark._check`
+    recomputes a block's tag from its own bits and never consults this map, so every block
+    touched is still reported as edited.  (The tag *value* does depend on the layout, which
+    is why it is part of the MAC domain.)  Pass ``layout="random"`` to
     :class:`~qwm.secure.recovery.DualPartnerSelfRecoveringWatermark` to take the old
     trade instead.
     """
@@ -249,10 +251,15 @@ def _make_disjoint(
     wide) stores both of a block's copies in one block, and the secondary layer is dead
     weight.
 
-    When ``hb`` and ``wb`` are given, a swap prefers the candidate that leaves ``p2[i]``
+    When ``hb`` and ``wb`` are given, a swap prefers a candidate in ``i``'s own column --
+    every entry of ``p2`` sits in its source block's far column, so swapping within a column
+    keeps both entries where they belong -- and among those the one leaving ``p2[i]``
     furthest from block ``i``.  On a grid only two or three columns wide the nearest
     candidate otherwise sits in the host's own column, beside its primary copy, so a
     one-column stripe can take a block and both of its copies.
+
+    Without a grid the first valid candidate is taken instead, because that path serves the
+    uniform layout, whose map has to stay bit-identical to every released version.
     """
     if n < 3:
         return p1, p2
@@ -266,17 +273,27 @@ def _make_disjoint(
     for i in range(n):
         if p2[i] != p1[i]:
             continue
-        best, best_rank = -1, (-1, -1)
+        best, best_rank = -1, (-1, -1, -1)
         for step in range(1, n):
             j = (i + step) % n
             # the swap must not create a fixed point, a new clash, or undo this one
             if p2[j] == p1[i] or p2[i] == p1[j] or p2[j] == i or p2[i] == j:
                 continue
+            if not (hb and wb):
+                # No grid: this is the uniform layout, whose map must stay bit-identical to
+                # every released version, so take the first valid candidate as it always has.
+                # Choosing a better one here silently moved two or three of p2's entries and
+                # left pre-3.5.0 photos verifying clean and then repairing from the wrong
+                # blocks -- the very failure signing the layout was meant to end.
+                best = j
+                break
             # Every entry of p2 sits in its source block's far column, so swapping two
             # entries of the same column keeps both in the right column and moves only the
-            # row, which the key chose anyway.  Prefer those; fall back to the most distant.
-            same_column = bool(hb and wb and j % wb == i % wb)
-            rank = (same_column, min(far(int(p2[j]), i), far(int(p2[i]), j)))
+            # row, which the key chose anyway.  Prefer those, then the candidate that leaves
+            # p2[i] furthest from block i, which is what this is for; ``far(p2[i], j)`` only
+            # breaks ties, since displacing the other entry matters less than placing this one.
+            same_column = j % wb == i % wb
+            rank = (same_column, far(int(p2[j]), i), far(int(p2[i]), j))
             if rank > best_rank:
                 best, best_rank = j, rank
         if best >= 0:

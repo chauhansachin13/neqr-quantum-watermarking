@@ -310,7 +310,7 @@ stays 24.0 dB from the protected image where a free splice reaches 12.8 dB. One 
 black or pure white cannot hold a coefficient, so it is given headroom first, and anything
 that still cannot be settled is counted in `unsettled_blocks`.
 
-### 1c. How much is left to gain in self-recovery (`qwm recovery-limit`)
+### 1c. How much is left to gain in self-recovery (`qwm recovery-limit --count 8`)
 
 The dual-partner scheme spends 112 of each block's 128 payload bits on two compressed copies
 of other blocks, so coding those copies better is the obvious next improvement. This study
@@ -333,9 +333,9 @@ A three-level Haar code was built and measured against the shipped quadrant-wise
 split recommended for it loses at every tamper size tried. The negative result is recorded in
 [CHANGELOG.md](CHANGELOG.md) rather than dropped.
 
-### 1d. Where the recovery loss really was (`qwm recovery-limit --layouts spread,random`)
+### 1d. Where the recovery loss really was (`qwm recovery-limit --count 8`)
 
-[1c](#1c-how-much-is-left-to-gain-in-self-recovery-qwm-recovery-limit) bounded what a better
+[1c](#1c-how-much-is-left-to-gain-in-self-recovery-qwm-recovery-limit---count-8) bounded what a better
 recovery *code* could buy and found little. The loss was in **placement**: a uniform keyed
 derangement puts a block's backup anywhere, including beside it, so an edit covering a
 fraction `a` of the image orphans about `a ** 2` of the blocks it touches. Spreading the two
@@ -345,24 +345,26 @@ that term for contiguous edits, and costs no payload bits.
 | edited side | repaired, uniform partners | repaired, spread | gain | a backup survived, uniform | spread | headroom left |
 |---|---|---|---|---|---|---|
 | 20 % | 29.47 dB | **30.07 dB** | **+0.60 dB** | 99.7 % | **100.0 %** | 1.19 -> **0.59 dB** |
-| 35 % | 25.97 dB | **27.59 dB** | **+1.61 dB** | 97.2 % | **100.0 %** | 2.07 -> **0.45 dB** |
-| 50 % | 25.73 dB | **28.12 dB** | **+2.40 dB** | 91.8 % | **99.9 %** | 3.10 -> **0.70 dB** |
-| 65 % | 24.26 dB | **25.04 dB** | **+0.79 dB** | 78.3 % | **87.7 %** | 5.10 -> **4.31 dB** |
+| 35 % | 25.97 dB | **27.59 dB** | **+1.62 dB** | 97.2 % | **100.0 %** | 2.07 -> **0.45 dB** |
+| 50 % | 25.73 dB | **28.11 dB** | **+2.39 dB** | 91.8 % | **99.9 %** | 3.10 -> **0.71 dB** |
+| 65 % | 24.24 dB | **25.40 dB** | **+1.15 dB** | 78.3 % | **88.2 %** | 5.11 -> **3.96 dB** |
 
 Coverage reaches 100 % for edits up to a third of the image side. Two costs, both measured:
 
-| edit shape, all a quarter of the grid | spread | uniform partners |
+| edit shape, all a quarter of the area | spread | uniform partners |
 |---|---|---|
-| one square | **0.0 %** | 6.1 % |
-| one 16-row band | **0.0 %** | 25.0 % |
-| two 8-row bands exactly 16 rows apart | 50.2 % | **24.6 %** |
+| one square | **0.0 %** | 6.3 % |
+| one 8-row band | **0.0 %** | 6.5 % |
+| two 4-row bands exactly 16 rows apart | 23.9 % | **5.9 %** |
 
-The offset is public, so spreading wins outright against any ordinary edit and loses by a
-factor of two against one shaped around the offset, where every block of the first band keeps
-its primary copy in the second. Denying recovery of one *chosen* block costs 63 blocks of a
-32 x 32 grid, against nearly everything for uniform partners. Detection is unaffected either
-way -- a block's tag is recomputed from its own bits, without consulting the map -- though the
-tag *value* depends on the layout, which is why the layout is part of the MAC domain. Scattered
+The offset is public, so spreading wins outright against any ordinary edit and loses by a factor
+of four against one shaped around the offset, where every block of the first band keeps its
+primary copy in the second. What it does *not* change is a targeted attacker's bill: the map is
+readable from the published file -- embedding leaves the top six bits of every pixel alone, so
+re-encoding the image and matching the carried codes pins the carriers -- so denying recovery of
+one chosen block costs three blocks under either layout. Detection is unaffected either way, a
+block's tag being recomputed from its own bits without consulting the map, though the tag
+*value* depends on the layout, which is why the layout is part of the MAC domain. Scattered
 edits are unchanged. Pass `layout="random"` for the previous behaviour; a photo protected before
 v3.5.0 is read correctly by PhotoShield and by `qwm verify --layout random`.
 

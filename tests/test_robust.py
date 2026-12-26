@@ -213,6 +213,9 @@ def test_every_keyed_scheme_derives_from_its_own_domain():
         SemiFragileWatermark("k", "n")._domain(shape, channel),
         SelfRecoveringWatermark("k", "n")._domain(shape, channel),
         DualPartnerSelfRecoveringWatermark("k", "n")._domain(shape, channel),
+        # both layouts: they sign different messages, and the test missed a release where
+        # one was a strict prefix of the other
+        DualPartnerSelfRecoveringWatermark("k", "n", layout="random")._domain(shape, channel),
         f"auth2x2|{shape[0]}x{shape[1]}|ch{channel}",  # qwm/secure/authentication.py:120
     ]
     assert len(set(domains)) == len(domains), f"two schemes share a domain: {domains}"
@@ -451,16 +454,66 @@ def test_the_old_layout_keeps_its_domain_and_fails_loudly_under_the_new_one():
 def test_the_second_partner_map_is_keyed_independently_of_the_first():
     """p2 must not be a published function of p1.
 
-    The column permutations draw their own keystream words; a review showed that reusing
-    p1's words -- a one-line slip -- let 1022 of 1024 of p2's entries be predicted from p1
-    alone, and that the whole suite still passed.  This pins it.
+    The row permutations and the column permutations have to draw *different* keystream
+    words.  Taking them from the same place is a one-line slip, and on a square grid it
+    makes column ``r``'s permutation identical to row ``r``'s -- so reading p1's row r off
+    the published map hands you p2's column r.  A review showed the whole suite passed with
+    that slip in place, which is why this reconstructs the attack rather than asserting a
+    shape.
     """
     from qwm.secure.keys import keyed_spread_partners
 
-    hb = wb = 32
-    p1, p2 = keyed_spread_partners("secret", b"img", "32x32", hb, wb)
-    # if p2's row within a column came from p1's permutation of the matching row, these
-    # would agree almost everywhere; keyed independently they agree about by chance
-    predicted = np.array([(p1[i] % wb) * wb + ((i % wb) + wb // 2) % wb for i in range(hb * wb)])
-    agree = int(np.sum(predicted == p2))
-    assert agree < 0.1 * hb * wb, f"p2 is predictable from p1: {agree} of {hb * wb} entries agree"
+    hb = wb = 16
+    p1, p2 = keyed_spread_partners("secret", b"img", "16x16", hb, wb)
+    hits = 0
+    for r in range(hb):
+        # row r of p1 reveals the permutation that placed it
+        perm = [int(p1[r * wb + k]) % wb for k in range(wb)]
+        # under the slip the same permutation places column r of p2
+        predicted = [perm[k] * wb + (r + wb // 2) % wb for k in range(hb)]
+        actual = [int(p2[k * wb + r]) for k in range(hb)]
+        hits += sum(a == b for a, b in zip(predicted, actual))
+    total = hb * wb
+    assert hits < 0.2 * total, (
+        f"p2 is predictable from p1: {hits} of {total} entries match the prediction "
+        f"(a correct, independently keyed p2 matches only by chance)"
+    )
+
+
+def test_the_uniform_layout_still_reproduces_every_released_map():
+    """layout="random" must stay bit-identical to v3.0.0 through v3.4.0.
+
+    Its domain is deliberately frozen so photos protected before v3.5.0 keep verifying, and
+    that is exactly what makes a change here dangerous: nothing fails loudly, the file
+    verifies clean, and only the repair comes out wrong.  Sharing the clash repair with the
+    spread layout did change it -- p2 moved for well over half of all keys -- so the
+    released loop is pinned here verbatim.
+    """
+    from qwm.secure.keys import keyed_derangement
+    from qwm.secure.recovery import _disjoint_derangement_pair
+
+    def released(key, nonce, domain, n):
+        p1 = keyed_derangement(key, nonce, f"{domain}|p1", n)
+        p2 = keyed_derangement(key, nonce, f"{domain}|p2", n)
+        if n < 3:
+            return p1, p2
+        for i in range(n):
+            if p2[i] == p1[i]:
+                for step in range(1, n):
+                    j = (i + step) % n
+                    if p2[j] != i and p2[i] != j and p2[j] != p1[i] and p2[i] != p1[j]:
+                        p2[i], p2[j] = p2[j], p2[i]
+                        break
+        return p1, p2
+
+    for n in (4, 9, 16, 64, 256, 1024):
+        for ki in range(8):
+            want = released(f"key{ki}", b"n", f"d{n}", n)
+            got = _disjoint_derangement_pair(f"key{ki}", b"n", f"d{n}", n)
+            assert np.array_equal(want[0], got[0]), f"p1 changed at n={n}, key{ki}"
+            assert np.array_equal(want[1], got[1]), f"p2 changed at n={n}, key{ki}"
+    # ... except at n == 3, which the released loop could not separate at all
+    clashes = sum(bool((_disjoint_derangement_pair(f"k{i}", b"n", "d", 3)[0]
+                        == _disjoint_derangement_pair(f"k{i}", b"n", "d", 3)[1]).all())
+                  for i in range(80))
+    assert clashes == 0
