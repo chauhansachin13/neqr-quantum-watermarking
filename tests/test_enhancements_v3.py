@@ -138,14 +138,17 @@ def test_thermal_nisq_api_and_study():
 
 
 def test_cli_v3_commands(tmp_path):
+    from conftest import standard_image
+
     from qwm.circuits import WatermarkEmbeddingCircuit, WatermarkGenerationCircuit
-    from qwm.data import load_image, save_image
+    from qwm.data import save_image
 
     block = np.array([[50, 60], [48, 32]])
     wb = WatermarkGenerationCircuit(block).run()["watermark"]
     assert WatermarkEmbeddingCircuit(block, wb).verify_unitary_inverse()["exact_unitary_inverse"]
-    assert load_image("House1", 32).shape == (32, 32)
-    assert load_image("Flower", 32).shape == (32, 32)
+    # the paper's own spellings must resolve to the right images (needs the public mirror)
+    assert standard_image("House1", 32).shape == (32, 32)
+    assert standard_image("Flower", 32).shape == (32, 32)
 
     wm_path = tmp_path / "opt.png"
     assert cli_main(["embed", "camera", "--size", "64", "--mode", "keyed-opt", "--key", "k1", "-o", str(wm_path)]) == 0

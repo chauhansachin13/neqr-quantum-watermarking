@@ -47,6 +47,12 @@ watermark "cannot prove who owns an image after the image has been compressed or
 - `qwm robust-study` reproduces the table above. New CLI options `--bits-per-block`, `--delta`
   and `--design-quality`.
 - Stays on the light path: `qwm/robust.py` needs NumPy alone, so it works in the browser build.
+- **CI no longer depends on a third-party mirror being up.** The classic test images are
+  downloaded from a public mirror that is occasionally busy; it answered `503 Backend.max_conn
+  reached` during this work and turned the build red for a reason that had nothing to do with
+  the project. A test that only needs a picture now skips when the mirror is unreachable
+  (`tests/conftest.py::standard_image`), and the new tests use an image that ships with
+  scikit-image, so the whole suite passes with the outside network blocked.
 - 10 new tests (229 in all), coverage 87.9 %.
 
 ## 3.2.0

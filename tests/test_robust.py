@@ -54,7 +54,7 @@ def test_innocent_jpeg_is_tolerated(covers):
 
 def test_a_local_edit_is_still_caught_after_jpeg(covers):
     """Semi-fragile, not robust: the edit must still be found and located."""
-    donor = load_image("baboon", 128)
+    donor = load_image("chelsea", 128)
     for kind in ("splice", "blackout", "text_overlay"):
         caught, false_alarms = [], []
         for name, cover in covers.items():
@@ -151,7 +151,7 @@ def test_a_coefficient_restoring_forgery_is_held_close_to_the_original(covers):
     """
     from qwm.robust import FEATURE_COEFS, _dct, _from_blocks, _idct, _to_blocks
 
-    donor = load_image("baboon", 128)
+    donor = load_image("chelsea", 128)
     held, free = [], []
     for i, (name, cover) in enumerate(covers.items()):
         s = SemiFragileWatermark("secret", name)
