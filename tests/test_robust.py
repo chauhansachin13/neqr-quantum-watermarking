@@ -193,3 +193,39 @@ def test_runs_on_the_light_path_without_the_heavy_libraries():
     )
     assert proc.returncode == 0, proc.stderr[-2000:]
     assert proc.stdout.strip().endswith("OK")
+
+
+def test_every_keyed_scheme_derives_from_its_own_domain():
+    """No two schemes may turn one key into the same keystream.
+
+    Each scheme's tags come from SHAKE-256 over a domain string.  If two schemes shared a
+    domain, one key used with both would reuse the same one-time pad, and the ``2 ** -16``
+    forgery bound each of them claims would no longer hold.  A review of a later Part-2
+    design caught exactly that mistake, so the property is pinned here for the schemes
+    that exist.
+    """
+    from qwm.robust import SemiFragileWatermark
+    from qwm.secure.recovery import DualPartnerSelfRecoveringWatermark, SelfRecoveringWatermark
+
+    shape, channel = (64, 64), 0
+    domains = [
+        SemiFragileWatermark("k", "n")._domain(shape, channel),
+        SelfRecoveringWatermark("k", "n")._domain(shape, channel),
+        DualPartnerSelfRecoveringWatermark("k", "n")._domain(shape, channel),
+        f"auth2x2|{shape[0]}x{shape[1]}|ch{channel}",  # qwm/secure/authentication.py:120
+    ]
+    assert len(set(domains)) == len(domains), f"two schemes share a domain: {domains}"
+    # and no domain may be a prefix of another, or one scheme's sub-keys could collide
+    # with another's top-level stream
+    for a in domains:
+        for b in domains:
+            if a is not b:
+                assert not b.startswith(a), f"{b!r} extends {a!r}"
+
+
+def test_the_semifragile_domain_separates_its_own_settings():
+    """Different carrier widths must not share a keystream either."""
+    a = SemiFragileWatermark("k", "n", bits_per_block=2)._domain((64, 64), 0)
+    b = SemiFragileWatermark("k", "n", bits_per_block=4)._domain((64, 64), 0)
+    c = SemiFragileWatermark("k", "n", bits_per_block=4)._domain((64, 64), 1)
+    assert len({a, b, c}) == 3
