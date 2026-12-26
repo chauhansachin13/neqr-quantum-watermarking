@@ -110,6 +110,12 @@ coded.** Fixing that costs no payload bits at all and recovers most of the margi
 - `--layouts` is validated by argparse instead of dying in a traceback on a typo or writing
   an empty results file on an empty value, and `keyed_spread_partners` is exported.
 
+- **The macOS one-click-start job is non-blocking.** GitHub failed to allocate it a runner in
+  seven of its last eight runs -- no runner name, no steps, cancelled after exactly fifteen
+  minutes, while the macOS *test* job on the same commit ran fine -- so CI was red for a queue
+  the job never reached. macOS and Ubuntu run the same step here, so the launcher script is
+  still exercised on every run and a real macOS failure still shows as a failed job.
+
 ## 3.4.0
 
 Dissertation Part-2, second piece: a measured bound on what the self-recovery payload can
