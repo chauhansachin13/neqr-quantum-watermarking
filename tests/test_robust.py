@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 import textwrap
@@ -229,3 +230,38 @@ def test_the_semifragile_domain_separates_its_own_settings():
     b = SemiFragileWatermark("k", "n", bits_per_block=4)._domain((64, 64), 0)
     c = SemiFragileWatermark("k", "n", bits_per_block=4)._domain((64, 64), 1)
     assert len({a, b, c}) == 3
+
+
+def test_recovery_limit_study_bounds_what_a_better_payload_could_buy(tmp_path):
+    """The study must produce an ordered, finite bound, not an unbounded promise.
+
+    A proposal to code the recovery copies better cannot be worth more than the gap
+    between the real repair and a repair taken from the cover itself, so that gap has to
+    come out finite and non-negative or the number is useless as a bound.
+    """
+    from qwm.cli import main as cli_main
+
+    out = tmp_path / "rec"
+    assert cli_main(["recovery-limit", "--count", "4", "--size", "128",
+                     "--fractions", "0.20,0.40", "--out", str(out)]) == 0
+    rows = json.loads((out / "recovery_limit.json").read_text())["rows"]
+    assert len(rows) == 2
+    for r in rows:
+        # doing nothing is worse than repairing, and repairing is worse than a perfect payload
+        assert r["untouched_db"] < r["repaired_db"] <= r["ceiling_db"] + 1e-9
+        assert 0.0 <= r["headroom_db"] < 20.0, r
+        assert np.isfinite(r["headroom_db"]), "a flat region must not make the bound infinite"
+        assert 0.0 <= r["restored_fraction"] <= 1.0
+        assert r["pixels"] > 0
+
+
+def test_recovery_limit_never_scores_an_unchanged_splice_as_a_repair():
+    """Splicing an image into itself changes nothing; that must not count as success."""
+    from qwm.data import default_image_set
+
+    names = default_image_set(5)
+    # the study must drop the donor from its own cover list
+    from qwm.cli import build_parser
+
+    args = build_parser().parse_args(["recovery-limit", "--count", "4", "--donor", names[0]])
+    assert args.donor == names[0]

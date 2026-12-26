@@ -310,6 +310,29 @@ stays 24.0 dB from the protected image where a free splice reaches 12.8 dB. One 
 black or pure white cannot hold a coefficient, so it is given headroom first, and anything
 that still cannot be settled is counted in `unsettled_blocks`.
 
+### 1c. How much is left to gain in self-recovery (`qwm recovery-limit`)
+
+The dual-partner scheme spends 112 of each block's 128 payload bits on two compressed copies
+of other blocks, so coding those copies better is the obvious next improvement. This study
+bounds what that is worth, by running the ordinary repair twice: once for real, and once with
+every tampered block repaired from the cover itself -- a payload of unlimited rate.
+
+| spliced area | left alone | repaired | perfect payload | a better code could add at most | a backup survived |
+|---|---|---|---|---|---|
+| 20 % | 12.47 dB | 29.47 dB | 30.66 dB | **1.19 dB** | 99.7 % |
+| 35 % | 11.30 dB | 25.97 dB | 28.04 dB | **2.07 dB** | 97.2 % |
+| 50 % | 10.74 dB | 25.73 dB | 28.82 dB | **3.10 dB** | 91.8 % |
+
+The repair is worth about 17 dB over leaving the edit alone, and at a fifth of the image a
+perfect payload would add only 1.19 dB more. The headroom grows with the size of the edit
+because more blocks lose *both* their partners and fall through to inpainting, not because
+the code gets worse -- so the remaining gain is in coverage, not in code rate.
+
+A three-level Haar code was built and measured against the shipped quadrant-wise one, and
+**reverted**: at equal bits it is no better (27.79 dB against 27.96 dB at 68 bits), and the
+split recommended for it loses at every tamper size tried. The negative result is recorded in
+[CHANGELOG.md](CHANGELOG.md) rather than dropped.
+
 ### 2. Hardware-efficient circuits (`qwm resources`, `qwm nisq`)
 
 | Circuit (one 2×2 block) | Qubits | CNOTs, all-to-all | CNOTs, heavy-hex (Sabre) |

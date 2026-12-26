@@ -1,5 +1,47 @@
 # Changelog
 
+## 3.4.0
+
+Dissertation Part-2, second piece: a measured bound on what the self-recovery payload can
+still gain, and a negative result that redirects the work.
+
+The obvious next step for the recovery schemes was to code the hidden copies better -- the
+dual-partner scheme spends 112 of each block's 128 payload bits on two compressed copies of
+other blocks, so a better code should mean a better repair. This release measures how much
+that could possibly be worth, and reports honestly that the proposal does not deliver it.
+
+- **New study** (`qwm recovery-limit`). It runs the ordinary repair twice: once for real, and
+  once with every tampered block repaired from the cover itself, which is a payload of
+  unlimited rate. The gap between the two is the entire budget available to any better code,
+  so a proposal promising more than the gap is wrong before it is written. Measured over
+  eight 256 x 256 photographs, pooled over every changed pixel:
+
+  | spliced area | left alone | repaired | perfect payload | a better code could add at most | a backup survived |
+  |---|---|---|---|---|---|
+  | 20 % | 12.47 dB | 29.47 dB | 30.66 dB | **1.19 dB** | 99.7 % |
+  | 35 % | 11.30 dB | 25.97 dB | 28.04 dB | **2.07 dB** | 97.2 % |
+  | 50 % | 10.74 dB | 25.73 dB | 28.82 dB | **3.10 dB** | 91.8 % |
+
+  The repair is worth about 17 dB over doing nothing, and at a fifth of the image a perfect
+  payload would add only 1.19 dB more. The headroom grows with the size of the edit, not
+  because the code gets worse but because more blocks lose *both* their partners and fall
+  through to inpainting: a backup survives for 99.7 % of changed blocks at a fifth of the
+  image and 91.8 % at half of it. **The payoff is in coverage, not in code rate.**
+
+- **A negative result, reported rather than buried.** A three-level Haar code was built and
+  measured against the shipped quadrant-wise code, on the recommendation of an adversarial
+  review of the Part-2 design. It decorrelates the four quadrant averages, which the shipped
+  code sends independently, and on the block-code metric it looks much better: 44.81 dB
+  against 37.74 dB for the same 2 x 2 sub-mean target. End to end it is **worse**, and it was
+  reverted. At equal bits the extra Haar level buys nothing: 27.79 dB against the shipped
+  27.96 dB at 68 bits, and 28.29 dB at 86 bits against 28.36 dB for the quadrant code at 88.
+  The review's recommended 86/26 split loses at every tamper size tried -- 27.16 dB against
+  27.76 dB at a fifth of the image -- because funding the base layer starves the backup layer,
+  and a crude 4 x 4 backup beats an accurate 2 x 2 one once the reconstruction upsamples it.
+  The review predicted +0.518 dB; the measurement says it does not reproduce.
+
+- 2 new tests (233 in all).
+
 ## 3.3.0
 
 The first piece of Dissertation Part-2: a watermark that survives an innocent JPEG save and

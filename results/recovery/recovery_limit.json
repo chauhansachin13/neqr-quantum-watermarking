@@ -1,0 +1,45 @@
+{
+  "images": [
+    "camera",
+    "moon",
+    "coins",
+    "astronaut",
+    "coffee",
+    "horse",
+    "clock"
+  ],
+  "donor": "chelsea",
+  "size": 256,
+  "rows": [
+    {
+      "fraction": 0.2,
+      "pixels": 18119,
+      "untouched_db": 12.465024921576525,
+      "repaired_db": 29.46710361026399,
+      "ceiling_db": 30.659615539500606,
+      "headroom_db": 1.1925119292366162,
+      "restored_fraction": 0.9974489795918368,
+      "inpainted_fraction": 0.002551020408163265
+    },
+    {
+      "fraction": 0.35,
+      "pixels": 56359,
+      "untouched_db": 11.29526801249385,
+      "repaired_db": 25.9716488919751,
+      "ceiling_db": 28.036959576940387,
+      "headroom_db": 2.0653106849652865,
+      "restored_fraction": 0.9717643467643468,
+      "inpainted_fraction": 0.02823565323565324
+    },
+    {
+      "fraction": 0.5,
+      "pixels": 114003,
+      "untouched_db": 10.740512973328546,
+      "repaired_db": 25.726388647548,
+      "ceiling_db": 28.824666728469115,
+      "headroom_db": 3.0982780809211157,
+      "restored_fraction": 0.9177273850716757,
+      "inpainted_fraction": 0.08227261492832426
+    }
+  ]
+}

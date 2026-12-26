@@ -573,6 +573,20 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--out", default="results/robust")
     s.set_defaults(func=cmd_robust_study)
 
+    s = sub.add_parser(
+        "recovery-limit",
+        help="how close self-recovery gets to a perfect payload, and where the remaining loss is",
+    )
+    s.add_argument("--images", default=None, help="comma-separated image names (default: the offline set)")
+    s.add_argument("--count", type=int, default=6, help="how many default images to use")
+    s.add_argument("--size", type=int, default=256)
+    s.add_argument("--fractions", default="0.20,0.35,0.50", help="relative side lengths of the spliced square")
+    s.add_argument("--donor", default="chelsea", help="image spliced in")
+    s.add_argument("--key", default="study-key")
+    s.add_argument("--seed", type=int, default=5)
+    s.add_argument("--out", default="results/recovery")
+    s.set_defaults(func=cmd_recovery_limit)
+
     s = sub.add_parser("paper-checks", help="consistency checks of reported numbers (Table 9, PSNR bound)")
     s.add_argument("--out", type=Path, default=DEFAULT_OUT / "paper_checks")
     s.set_defaults(func=cmd_paper_checks)
@@ -594,6 +608,110 @@ def _semifragile_options(parser) -> None:
     parser.add_argument("--bits-per-block", type=int, default=4, help="semifragile: tag bits per 8x8 block; a changed block is caught with probability 1-2^-bits (default 4)")
     parser.add_argument("--delta", type=float, default=None, help="semifragile: carrier step; higher survives harder JPEG and costs picture quality (default: from --design-quality)")
     parser.add_argument("--design-quality", type=int, default=90, help="semifragile: the mildest JPEG quality the mark should survive (default 90)")
+
+
+def cmd_recovery_limit(args) -> int:
+    """Measure what a better recovery payload could still buy, and what it could not.
+
+    The dual-partner scheme spends 112 of each block's 128 payload bits on two compressed
+    copies of other blocks.  The obvious way to improve it is to code those copies better.
+    This study says how much that could possibly be worth, by running the ordinary repair
+    twice: once for real, and once with every tampered block repaired from the cover
+    itself -- a payload of unlimited rate.  The gap between the two is the whole budget
+    available to any better code, so a proposal promising more than the gap is wrong
+    before it is written.
+    """
+    import json
+
+    import cv2
+    import numpy as np
+
+    from qwm.data import default_image_set, load_image
+    from qwm.metrics.image import psnr
+    from qwm.secure.recovery import RBLOCK8, SUB, DualPartnerSelfRecoveringWatermark
+    from qwm.tamper import apply_manipulation
+
+    names = args.images.split(",") if args.images else default_image_set(args.count + 1)
+    # splicing the donor into itself changes nothing, which would score as a perfect repair
+    names = [n for n in names if n != args.donor][: args.count]
+    donor = load_image(args.donor, args.size)
+    rows = []
+    for frac in [float(x) for x in args.fractions.split(",")]:
+        # pooled over every changed pixel of every cover: a per-image mean would be thrown
+        # off by a flat region, where the downsample-and-upsample step happens to be exact
+        truth, left, fixed, best_px, restored, inpainted = [], [], [], [], [], []
+        for i, name in enumerate(names):
+            cover = load_image(name, args.size)
+            scheme = DualPartnerSelfRecoveringWatermark(args.key, name)
+            marked = scheme.embed(cover)
+            edited, mask = apply_manipulation(
+                "splice", marked, np.random.default_rng(args.seed + i), donor, frac
+            )
+            result = scheme.recover(edited)
+            h, w = scheme._cropped_shape(cover.shape[:2])
+            m = mask[:h, :w]
+            if not m.any() or np.array_equal(cover[:h, :w][m], edited[:h, :w][m]):
+                continue  # nothing actually changed here, so there is nothing to repair
+            truth.append(cover[:h, :w][m])
+            left.append(edited[:h, :w][m])
+            fixed.append(result.recovered[:h, :w][m])
+            restored.append(float(result.restored_map.sum() / max(1, result.tamper_map.sum())))
+            inpainted.append(float(result.inpainted_map.sum() / max(1, result.tamper_map.sum())))
+
+            # the same repair, but from a payload of unlimited rate
+            img = edited[:h, :w].astype(np.int64)
+            valid, _pri, _sec = scheme._check(img, 0)
+            tampered = ~valid
+            blocks = scheme._to_blocks8(img).astype(np.float32).copy()
+            blocks[tampered] = scheme._to_blocks8(cover[:h, :w]).astype(np.float32)[tampered]
+            low = (
+                scheme._from_blocks8(blocks, (h, w))
+                .reshape(h // SUB, SUB, w // SUB, SUB)
+                .mean(axis=(1, 3))
+            )
+            up = cv2.resize(
+                np.clip(np.rint(low), 0, 255).astype(np.uint8).astype(np.float32),
+                (w, h),
+                interpolation=cv2.INTER_CUBIC,
+            )
+            spread = np.kron(
+                tampered.reshape(h // RBLOCK8, w // RBLOCK8), np.ones((RBLOCK8, RBLOCK8), bool)
+            )
+            best = img.astype(np.float32).copy()
+            best[spread] = up[spread]
+            best_px.append(np.clip(np.rint(best), 0, 255).astype(np.uint8)[m])
+        if not truth:
+            continue
+        t = np.concatenate(truth)
+        db_left = float(psnr(t, np.concatenate(left)))
+        db_fixed = float(psnr(t, np.concatenate(fixed)))
+        db_best = float(psnr(t, np.concatenate(best_px)))
+        rows.append(
+            {
+                "fraction": frac,
+                "pixels": int(t.size),
+                "untouched_db": db_left,
+                "repaired_db": db_fixed,
+                "ceiling_db": db_best,
+                "headroom_db": db_best - db_fixed,
+                "restored_fraction": float(np.mean(restored)),
+                "inpainted_fraction": float(np.mean(inpainted)),
+            }
+        )
+        r = rows[-1]
+        print(
+            f"splice {int(frac * 100):>3}%  left alone {r['untouched_db']:6.2f} dB  "
+            f"repaired {r['repaired_db']:6.2f} dB  perfect payload {r['ceiling_db']:6.2f} dB  "
+            f"-> a better code could add at most {r['headroom_db']:5.2f} dB  "
+            f"(a backup survived for {100 * r['restored_fraction']:.1f}% of changed blocks)"
+        )
+
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    payload = {"images": list(names), "donor": args.donor, "size": args.size, "rows": rows}
+    (out / "recovery_limit.json").write_text(json.dumps(payload, indent=2))
+    print(f"written to {out / 'recovery_limit.json'}")
+    return 0
 
 
 def cmd_robust_study(args) -> int:
