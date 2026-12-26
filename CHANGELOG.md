@@ -49,8 +49,28 @@ coded.** Fixing that costs no payload bits at all and recovers most of the margi
   edit correctly, but repairs from the wrong blocks: measured 10.83 dB against 11.77 dB for
   leaving the edit alone. Key, nonce and layout all have to match.
 
-- 19 new tests (247 in all), covering the map invariants at ten grid sizes and three nonces,
-  the contiguous-edit guarantee, and that an unknown layout is refused.
+- **Two faults an adversarial review of this very change found, both fixed here.** The first
+  predates the change and affected the old layout too: at three blocks there are only two
+  derangements, so `p1 == p2` outright for about half of all keys (measured 53 % on a 1 x 3
+  grid), and *every* transposition of a 3-cycle creates a fixed point, so the swap-based
+  repair could not separate them and silently returned the clashing pair. An image 8 pixels
+  tall therefore stored both of a block's copies in one block, which made the whole secondary
+  layer dead weight -- the opposite of what the function's docstring and this release's own
+  test claimed. The repair now falls back to the other 3-cycle, which is the square of the
+  first. The second: resolving a clash by swapping two of `p2`'s entries could drop a copy
+  beside the host, so on a 13 x 3 grid 7 blocks of 39 could orphan one. Every entry of `p2`
+  sits in its source block's far column, so the repair now swaps only *within* a column, which
+  leaves every copy in its far column and moves only the row the key had chosen anyway.
+
+- **The guarantee, stated as the smallest edit that can orphan a block.** With copies spread
+  and the repair column-preserving, no rectangle smaller than about a quarter of the grid can
+  cover a block together with both of its copies: 28.2 % on a 32 x 32 grid, 31.6 % on 16 x 16,
+  50.5 % on 97 x 2. With uniform partners the same figure is 0.3 % to 5.7 %. Before the second
+  fix the 32 x 32 figure was 4.3 %, because the swapped blocks were the weak ones.
+
+- 29 new tests (257 in all), covering the map invariants at eighteen grid sizes and five
+  nonces, the three-block case, the smallest-orphaning-region bound, the contiguous-edit
+  guarantee, and that an unknown layout is refused.
 
 ## 3.4.0
 

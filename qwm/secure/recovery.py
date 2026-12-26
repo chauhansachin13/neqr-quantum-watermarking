@@ -34,7 +34,12 @@ from dataclasses import dataclass, field
 import cv2
 import numpy as np
 
-from qwm.secure.keys import ToeplitzMAC, keyed_derangement, keyed_spread_partners
+from qwm.secure.keys import (
+    ToeplitzMAC,
+    _make_disjoint,
+    keyed_derangement,
+    keyed_spread_partners,
+)
 
 RBLOCK = 4
 SUB = 2
@@ -379,18 +384,13 @@ def _unpack_bits_seq(bits: np.ndarray, widths: tuple[int, ...]) -> np.ndarray:
 
 def _disjoint_derangement_pair(key, nonce, domain: str, n: int) -> tuple[np.ndarray, np.ndarray]:
     """Two keyed derangements ``(p1, p2)`` with ``p2[i] != p1[i]`` wherever ``n >= 3``."""
-    p1 = keyed_derangement(key, nonce, f"{domain}|p1", n)
-    p2 = keyed_derangement(key, nonce, f"{domain}|p2", n)
-    if n < 3:
-        return p1, p2
-    for i in range(n):
-        if p2[i] == p1[i]:
-            for step in range(1, n):
-                j = (i + step) % n
-                if p2[j] != i and p2[i] != j and p2[j] != p1[i] and p2[i] != p1[j]:
-                    p2[i], p2[j] = p2[j], p2[i]
-                    break
-    return p1, p2
+    # one repair, shared with the spread layout: at n == 3 no swap can separate the pair,
+    # because the only derangements of three elements are the two 3-cycles
+    return _make_disjoint(
+        keyed_derangement(key, nonce, f"{domain}|p1", n),
+        keyed_derangement(key, nonce, f"{domain}|p2", n),
+        n,
+    )
 
 
 class DualPartnerSelfRecoveringWatermark:

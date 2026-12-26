@@ -211,23 +211,61 @@ def keyed_spread_partners(key, nonce, domain: str, hb: int, wb: int) -> tuple[np
         rows = _keyed_permutation(words[n + c * hb : n + (c + 1) * hb], hb)
         p2[np.arange(hb) * wb + c] = rows * wb + (c + wb // 2) % wb
 
-    return _make_disjoint(p1, p2, n)
+    return _make_disjoint(p1, p2, n, hb, wb)
 
 
-def _make_disjoint(p1: np.ndarray, p2: np.ndarray, n: int) -> tuple[np.ndarray, np.ndarray]:
-    """Ensure ``p2[i] != p1[i]`` while keeping ``p2`` a permutation with no fixed point."""
+def _make_disjoint(
+    p1: np.ndarray, p2: np.ndarray, n: int, hb: int = 0, wb: int = 0
+) -> tuple[np.ndarray, np.ndarray]:
+    """Ensure ``p2[i] != p1[i]`` while keeping ``p2`` a permutation with no fixed point.
+
+    Repairing a clash by swapping two of ``p2``'s entries works for every size but three.
+    At ``n == 3`` the only derangements are the two 3-cycles, so ``p1 == p2`` outright for
+    about half of all keys, and *every* transposition of a 3-cycle creates a fixed point --
+    there is no swap to make.  The other 3-cycle is the square of the first, so that is
+    what is used instead.  Without this, a 1x3 or 3x1 block grid (an image 8 pixels tall or
+    wide) stores both of a block's copies in one block, and the secondary layer is dead
+    weight.
+
+    When ``hb`` and ``wb`` are given, a swap prefers the candidate that leaves ``p2[i]``
+    furthest from block ``i``.  On a grid only two or three columns wide the nearest
+    candidate otherwise sits in the host's own column, beside its primary copy, so a
+    one-column stripe can take a block and both of its copies.
+    """
     if n < 3:
         return p1, p2
+
+    def far(a: int, b: int) -> int:
+        """How far apart two blocks are, as a tamper region would have to reach."""
+        if hb and wb:
+            return max(abs(a // wb - b // wb), abs(a % wb - b % wb))
+        return min((a - b) % n, (b - a) % n)
+
     for i in range(n):
         if p2[i] != p1[i]:
             continue
+        best, best_rank = -1, (-1, -1)
         for step in range(1, n):
             j = (i + step) % n
             # the swap must not create a fixed point, a new clash, or undo this one
             if p2[j] == p1[i] or p2[i] == p1[j] or p2[j] == i or p2[i] == j:
                 continue
-            p2[i], p2[j] = p2[j], p2[i]
-            break
+            # Every entry of p2 sits in its source block's far column, so swapping two
+            # entries of the same column keeps both in the right column and moves only the
+            # row, which the key chose anyway.  Prefer those; fall back to the most distant.
+            same_column = bool(hb and wb and j % wb == i % wb)
+            rank = (same_column, min(far(int(p2[j]), i), far(int(p2[i]), j)))
+            if rank > best_rank:
+                best, best_rank = j, rank
+        if best >= 0:
+            p2[i], p2[best] = p2[best], p2[i]
+
+    clashes = np.flatnonzero(p1 == p2)
+    if len(clashes):
+        # no swap exists (n == 3): the square of a 3-cycle is the other 3-cycle
+        squared = p2[p2]
+        if not (squared == np.arange(n)).any() and not (squared == p1).any():
+            p2 = squared
     return p1, p2
 
 

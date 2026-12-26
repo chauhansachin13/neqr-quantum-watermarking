@@ -274,14 +274,22 @@ def test_recovery_limit_never_scores_an_unchanged_splice_as_a_repair():
     assert args.donor == names[0]
 
 
-@pytest.mark.parametrize("grid", [(2, 2), (3, 3), (4, 4), (5, 7), (8, 8), (16, 16), (32, 32), (13, 21), (1, 8), (8, 1)])
+@pytest.mark.parametrize(
+    "grid",
+    # (1, 3) and (3, 1) are the sizes an adversarial review found broken: three blocks have
+    # only two derangements, so p1 == p2 for about half of all keys and no swap can separate
+    # them. (13, 3) and (97, 2) are narrow grids where a repair used to move a copy into the
+    # host's own column, beside its primary.
+    [(2, 2), (3, 3), (4, 4), (5, 7), (8, 8), (16, 16), (32, 32), (13, 21), (1, 8), (8, 1),
+     (1, 3), (3, 1), (1, 2), (2, 1), (13, 3), (3, 13), (97, 2), (2, 97)],
+)
 def test_spread_partners_are_valid_maps_at_every_grid_size(grid):
     """A broken partner map silently overwrites copies, so check the invariants directly."""
     from qwm.secure.keys import keyed_spread_partners
 
     hb, wb = grid
     n = hb * wb
-    for nonce in (b"", b"n1", b"a-longer-nonce"):
+    for nonce in (b"", b"n1", b"a-longer-nonce", b"k3", b"key-24"):
         p1, p2 = keyed_spread_partners("secret", nonce, f"{hb}x{wb}", hb, wb)
         i = np.arange(n)
         assert sorted(p1.tolist()) == list(range(n)), "p1 must be a permutation"
@@ -342,3 +350,54 @@ def test_an_unknown_layout_is_refused():
 
     with pytest.raises(ValueError, match="layout"):
         DualPartnerSelfRecoveringWatermark("k", "n", layout="sideways")
+
+
+
+def test_three_blocks_still_get_two_different_carriers():
+    """The case a review found: three blocks have only two derangements between them.
+
+    Every transposition of a 3-cycle makes a fixed point, so a clash at this size cannot be
+    repaired by swapping; the other 3-cycle has to be used instead.  Without that, an image
+    8 pixels tall stores both of a block's copies in one block for about half of all keys,
+    and the whole secondary layer is wasted.  Both layouts shared the faulty repair.
+    """
+    from qwm.secure.keys import keyed_spread_partners
+    from qwm.secure.recovery import DualPartnerSelfRecoveringWatermark
+
+    for layout in ("spread", "random"):
+        clashes = sum(
+            bool(np.array_equal(*DualPartnerSelfRecoveringWatermark(f"key{i}", "n", layout=layout).partners((8, 24), 0)))
+            for i in range(60)
+        )
+        assert clashes == 0, f"{layout}: {clashes}/60 keys stored both copies in one block"
+    for i in range(60):
+        p1, p2 = keyed_spread_partners(f"key{i}", b"n", "d", 1, 3)
+        assert not (p1 == p2).any() and not (p1 == np.arange(3)).any() and not (p2 == np.arange(3)).any()
+
+
+def test_no_small_region_can_orphan_a_block():
+    """The guarantee in its strongest form, and the one a review showed had a hole.
+
+    For a block to be unrecoverable, one edit has to cover the block *and* both of its
+    copies.  The smallest rectangle that does so is therefore the real measure of the
+    layout, and it must stay large.  A repair that resolves a clash by swapping two of
+    ``p2``'s entries used to be able to drop a copy right beside the host, which on a
+    13 x 3 grid let 7 blocks of 39 orphan one -- so the repair now swaps only within a
+    column, which keeps every copy in its far column.
+    """
+    from qwm.secure.keys import keyed_spread_partners
+
+    for hb, wb in ((8, 8), (16, 16), (32, 32), (13, 21), (13, 3), (97, 2), (5, 7), (17, 3)):
+        n = hb * wb
+        for key in ("secret", "key-24", "k3"):
+            p1, p2 = keyed_spread_partners(key, b"img", f"{hb}x{wb}", hb, wb)
+            i = np.arange(n)
+            rows = np.stack([i // wb, p1 // wb, p2 // wb])
+            cols = np.stack([i % wb, p1 % wb, p2 % wb])
+            area = (rows.max(0) - rows.min(0) + 1) * (cols.max(0) - cols.min(0) + 1)
+            assert area.min() >= 0.25 * n, (
+                f"{hb}x{wb}/{key}: a region of {100 * area.min() / n:.1f}% of the grid "
+                f"can orphan a block; uniform partners manage under 6%"
+            )
+            # and every secondary copy stays in its far column, which is what makes that true
+            assert ((p2 % wb) == ((i % wb) + wb // 2) % wb).all()
