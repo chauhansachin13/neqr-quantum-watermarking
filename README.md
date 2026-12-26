@@ -333,6 +333,29 @@ A three-level Haar code was built and measured against the shipped quadrant-wise
 split recommended for it loses at every tamper size tried. The negative result is recorded in
 [CHANGELOG.md](CHANGELOG.md) rather than dropped.
 
+### 1d. Where the recovery loss really was (`qwm recovery-limit --layouts spread,random`)
+
+[1c](#1c-how-much-is-left-to-gain-in-self-recovery-qwm-recovery-limit) bounded what a better
+recovery *code* could buy and found little. The loss was in **placement**: a uniform keyed
+derangement puts a block's backup anywhere, including beside it, so an edit covering a
+fraction `a` of the image orphans about `a ** 2` of the blocks it touches. Spreading the two
+copies half a block-grid away -- in rows for the primary, columns for the secondary -- removes
+that term for contiguous edits, and costs no payload bits.
+
+| edited side | repaired, uniform partners | repaired, spread | gain | a backup survived, uniform | spread | headroom left |
+|---|---|---|---|---|---|---|
+| 20 % | 29.47 dB | **30.07 dB** | **+0.60 dB** | 99.7 % | **100.0 %** | 1.19 -> **0.59 dB** |
+| 35 % | 25.97 dB | **27.59 dB** | **+1.62 dB** | 97.2 % | **100.0 %** | 2.07 -> **0.45 dB** |
+| 50 % | 25.73 dB | **28.08 dB** | **+2.36 dB** | 91.8 % | **99.8 %** | 3.10 -> **0.74 dB** |
+| 65 % | 24.24 dB | **25.32 dB** | **+1.07 dB** | 78.3 % | **88.3 %** | 5.11 -> **4.04 dB** |
+
+Coverage reaches 100 % for edits up to a third of the image. The cost is that the offset is
+public, so an attacker who knows the scheme can deny recovery of one chosen block by
+destroying its far row and far column (63 blocks of a 32 x 32 grid); detection is unaffected,
+since a tag does not depend on where the copies live. Scattered edits are unchanged. Pass
+`layout="random"` for the previous behaviour -- but do not mix the two on one image, because
+the layout is not recorded in it and the wrong one repairs from the wrong blocks.
+
 ### 2. Hardware-efficient circuits (`qwm resources`, `qwm nisq`)
 
 | Circuit (one 2×2 block) | Qubits | CNOTs, all-to-all | CNOTs, heavy-hex (Sabre) |

@@ -245,7 +245,14 @@ def test_recovery_limit_study_bounds_what_a_better_payload_could_buy(tmp_path):
     assert cli_main(["recovery-limit", "--count", "4", "--size", "128",
                      "--fractions", "0.20,0.40", "--out", str(out)]) == 0
     rows = json.loads((out / "recovery_limit.json").read_text())["rows"]
-    assert len(rows) == 2
+    assert {r["layout"] for r in rows} == {"spread", "random"}
+    assert len(rows) == 4, "two layouts by two edit sizes"
+    by = {(r["layout"], r["fraction"]): r for r in rows}
+    for frac in (0.20, 0.40):
+        spread, random_ = by[("spread", frac)], by[("random", frac)]
+        # the whole point of the spread layout: more blocks keep a usable backup
+        assert spread["restored_fraction"] >= random_["restored_fraction"], (frac, spread, random_)
+        assert spread["headroom_db"] <= random_["headroom_db"] + 1e-9, (frac, spread, random_)
     for r in rows:
         # doing nothing is worse than repairing, and repairing is worse than a perfect payload
         assert r["untouched_db"] < r["repaired_db"] <= r["ceiling_db"] + 1e-9
@@ -265,3 +272,73 @@ def test_recovery_limit_never_scores_an_unchanged_splice_as_a_repair():
 
     args = build_parser().parse_args(["recovery-limit", "--count", "4", "--donor", names[0]])
     assert args.donor == names[0]
+
+
+@pytest.mark.parametrize("grid", [(2, 2), (3, 3), (4, 4), (5, 7), (8, 8), (16, 16), (32, 32), (13, 21), (1, 8), (8, 1)])
+def test_spread_partners_are_valid_maps_at_every_grid_size(grid):
+    """A broken partner map silently overwrites copies, so check the invariants directly."""
+    from qwm.secure.keys import keyed_spread_partners
+
+    hb, wb = grid
+    n = hb * wb
+    for nonce in (b"", b"n1", b"a-longer-nonce"):
+        p1, p2 = keyed_spread_partners("secret", nonce, f"{hb}x{wb}", hb, wb)
+        i = np.arange(n)
+        assert sorted(p1.tolist()) == list(range(n)), "p1 must be a permutation"
+        assert sorted(p2.tolist()) == list(range(n)), "p2 must be a permutation"
+        assert not (p1 == i).any(), "a block must not carry its own primary copy"
+        assert not (p2 == i).any(), "a block must not carry its own secondary copy"
+        if n >= 3:
+            assert not (p1 == p2).any(), "the two copies must not share a carrier"
+
+
+def test_spread_partners_depend_on_the_key():
+    from qwm.secure.keys import keyed_spread_partners
+
+    a, _ = keyed_spread_partners("secret", b"n1", "d", 16, 16)
+    b, _ = keyed_spread_partners("secret", b"n2", "d", 16, 16)
+    c, _ = keyed_spread_partners("other", b"n1", "d", 16, 16)
+    assert not np.array_equal(a, b), "the nonce must move the copies"
+    assert not np.array_equal(a, c), "the key must move the copies"
+
+
+def test_a_contiguous_edit_cannot_take_a_block_and_its_primary_copy():
+    """The guarantee the layout exists for: half a grid away means half an image to reach."""
+    from qwm.secure.keys import keyed_spread_partners
+
+    hb = wb = 32
+    p1, p2 = keyed_spread_partners("secret", b"n", "d", hb, wb)
+    for side in (0.25, 0.35, 0.50):
+        n = int(round(side * hb))
+        worst = 0.0
+        for r0 in range(0, hb - n + 1, 4):
+            for c0 in range(0, wb - n + 1, 4):
+                region = np.zeros((hb, wb), bool)
+                region[r0 : r0 + n, c0 : c0 + n] = True
+                f = region.reshape(-1)
+                worst = max(worst, (f & f[p1] & f[p2]).sum() / f.sum())
+        assert worst == 0.0, f"a {side:.0%} edit left {worst:.1%} of blocks with no copy"
+
+
+def test_both_layouts_round_trip_and_spread_covers_more(covers):
+    from qwm.secure.recovery import DualPartnerSelfRecoveringWatermark
+
+    name, cover = next(iter(covers.items()))
+    cover = load_image(name, 256)
+    donor = load_image("chelsea", 256)
+    coverage = {}
+    for layout in ("random", "spread"):
+        scheme = DualPartnerSelfRecoveringWatermark("secret", "n", layout=layout)
+        marked = scheme.embed(cover)
+        assert not scheme.verify(marked).any(), f"{layout}: a clean image must verify"
+        edited, _ = apply_manipulation("splice", marked, np.random.default_rng(0), donor, 0.45)
+        result = scheme.recover(edited)
+        coverage[layout] = result.restored_map.sum() / max(1, result.tamper_map.sum())
+    assert coverage["spread"] >= coverage["random"], coverage
+
+
+def test_an_unknown_layout_is_refused():
+    from qwm.secure.recovery import DualPartnerSelfRecoveringWatermark
+
+    with pytest.raises(ValueError, match="layout"):
+        DualPartnerSelfRecoveringWatermark("k", "n", layout="sideways")

@@ -584,6 +584,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--donor", default="chelsea", help="image spliced in")
     s.add_argument("--key", default="study-key")
     s.add_argument("--seed", type=int, default=5)
+    s.add_argument("--layouts", default="spread,random", help="partner layouts to compare")
     s.add_argument("--out", default="results/recovery")
     s.set_defaults(func=cmd_recovery_limit)
 
@@ -636,13 +637,14 @@ def cmd_recovery_limit(args) -> int:
     names = [n for n in names if n != args.donor][: args.count]
     donor = load_image(args.donor, args.size)
     rows = []
-    for frac in [float(x) for x in args.fractions.split(",")]:
+
+    def one(layout: str, frac: float) -> dict | None:
         # pooled over every changed pixel of every cover: a per-image mean would be thrown
         # off by a flat region, where the downsample-and-upsample step happens to be exact
         truth, left, fixed, best_px, restored, inpainted = [], [], [], [], [], []
         for i, name in enumerate(names):
             cover = load_image(name, args.size)
-            scheme = DualPartnerSelfRecoveringWatermark(args.key, name)
+            scheme = DualPartnerSelfRecoveringWatermark(args.key, name, layout=layout)
             marked = scheme.embed(cover)
             edited, mask = apply_manipulation(
                 "splice", marked, np.random.default_rng(args.seed + i), donor, frac
@@ -681,13 +683,14 @@ def cmd_recovery_limit(args) -> int:
             best[spread] = up[spread]
             best_px.append(np.clip(np.rint(best), 0, 255).astype(np.uint8)[m])
         if not truth:
-            continue
+            return None
         t = np.concatenate(truth)
         db_left = float(psnr(t, np.concatenate(left)))
         db_fixed = float(psnr(t, np.concatenate(fixed)))
         db_best = float(psnr(t, np.concatenate(best_px)))
-        rows.append(
+        return (
             {
+                "layout": layout,
                 "fraction": frac,
                 "pixels": int(t.size),
                 "untouched_db": db_left,
@@ -698,17 +701,29 @@ def cmd_recovery_limit(args) -> int:
                 "inpainted_fraction": float(np.mean(inpainted)),
             }
         )
-        r = rows[-1]
-        print(
-            f"splice {int(frac * 100):>3}%  left alone {r['untouched_db']:6.2f} dB  "
-            f"repaired {r['repaired_db']:6.2f} dB  perfect payload {r['ceiling_db']:6.2f} dB  "
-            f"-> a better code could add at most {r['headroom_db']:5.2f} dB  "
-            f"(a backup survived for {100 * r['restored_fraction']:.1f}% of changed blocks)"
-        )
+
+    for layout in [x.strip() for x in args.layouts.split(",") if x.strip()]:
+        for frac in [float(x) for x in args.fractions.split(",")]:
+            r = one(layout, frac)
+            if r is None:
+                continue
+            rows.append(r)
+            print(
+                f"{layout:<7} splice {int(frac * 100):>3}%  repaired {r['repaired_db']:6.2f} dB  "
+                f"perfect payload {r['ceiling_db']:6.2f} dB  "
+                f"-> a better code could add at most {r['headroom_db']:5.2f} dB  "
+                f"(a backup survived for {100 * r['restored_fraction']:5.1f}% of changed blocks, "
+                f"{100 * r['inpainted_fraction']:4.1f}% had none)"
+            )
 
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
-    payload = {"images": list(names), "donor": args.donor, "size": args.size, "rows": rows}
+    payload = {
+        "images": list(names),
+        "donor": args.donor,
+        "size": args.size,
+        "rows": rows,
+    }
     (out / "recovery_limit.json").write_text(json.dumps(payload, indent=2))
     print(f"written to {out / 'recovery_limit.json'}")
     return 0

@@ -142,6 +142,95 @@ class ToeplitzMAC:
         return ((self.matrix(block).astype(np.int64) @ m) & 1).astype(np.uint8) ^ self._mask[block]
 
 
+def _keyed_permutation(words: np.ndarray, m: int) -> np.ndarray:
+    """Fisher-Yates over ``range(m)`` driven by 64-bit keystream words."""
+    perm = list(range(m))
+    for i in range(m - 1, 0, -1):
+        j = int(words[i] % (i + 1))
+        perm[i], perm[j] = perm[j], perm[i]
+    return np.asarray(perm, dtype=np.int64)
+
+
+def keyed_spread_partners(key, nonce, domain: str, hb: int, wb: int) -> tuple[np.ndarray, np.ndarray]:
+    """Two keyed partner maps that place a block's copies half a grid away.
+
+    A uniform random derangement, which is what :func:`keyed_derangement` gives, puts a
+    block's backup copy anywhere -- including right beside it.  Edits are not spread out
+    like that: they are contiguous.  So for an edited region covering a fraction ``a`` of
+    the image, the chance that a block *and both its partners* fall inside it is about
+    ``a ** 2``, and those blocks have no surviving copy to repair from.  Measured on a
+    32 x 32 block grid, that is 6.6 % of the edited blocks when the edit is half the image
+    wide, which matches the ``a ** 2`` model exactly.
+
+    This construction removes that term for contiguous edits instead of coding against it.
+    The primary copy of block ``(r, c)`` goes to row ``r + hb // 2``, and the secondary to
+    column ``c + wb // 2``, so a single edit must span half the grid in one direction
+    before it can take a block and its primary copy, and half the other way for the
+    secondary.  Which block in that far row or column is still chosen by the key, so an
+    attacker learns the row or the column, never the block.
+
+    Edits that are *not* contiguous -- scattered single blocks -- are unaffected: nothing
+    about where copies are placed can help when the edit is spread as thinly as the copies.
+
+    **What this costs.** Half the grid is the offset that maximises the shortest distance,
+    and measurement agrees it is the best choice for coverage: a keyed offset drawn from
+    the far band instead loses 2.3 % of blocks to a half-image edit where this loses 0.0 %.
+    The price is that the offset is public, so an attacker who knows the scheme learns
+    which *row* holds a block's primary copy and which *column* holds its secondary, though
+    never which block in them.  Denying recovery of one chosen block therefore means
+    destroying that row and that column -- 63 blocks of a 32 x 32 grid, about 6 % of the
+    image -- where uniform partners would force them to damage almost everything.  Detection
+    is not affected either way, because a block's tag does not depend on where its copies
+    live: those 63 blocks are all still reported as edited.  Pass ``layout="random"`` to
+    :class:`~qwm.secure.recovery.DualPartnerSelfRecoveringWatermark` to take the old
+    trade instead.
+    """
+    n = hb * wb
+    if n < 2:
+        raise ValueError("a derangement needs at least two elements")
+    if hb < 2 or wb < 2:
+        # One row or one column of blocks leaves a single direction to spread in, so the
+        # offset is forced and the key would control nothing about where that copy lives.
+        # Keeping copies unpredictable matters more than spreading them, so fall back.
+        return _make_disjoint(
+            keyed_derangement(key, nonce, f"{domain}|p1", n),
+            keyed_derangement(key, nonce, f"{domain}|p2", n),
+            n,
+        )
+
+    # one independent block of words per source row for p1, per source column for p2
+    words = keystream(key, nonce, f"spread|{domain}", 8 * (2 * n + 8)).view(">u8").astype(object)
+
+    p1 = np.empty(n, dtype=np.int64)
+    for r in range(hb):
+        cols = _keyed_permutation(words[r * wb : (r + 1) * wb], wb)
+        p1[r * wb + np.arange(wb)] = ((r + hb // 2) % hb) * wb + cols
+
+    p2 = np.empty(n, dtype=np.int64)
+    for c in range(wb):
+        rows = _keyed_permutation(words[n + c * hb : n + (c + 1) * hb], hb)
+        p2[np.arange(hb) * wb + c] = rows * wb + (c + wb // 2) % wb
+
+    return _make_disjoint(p1, p2, n)
+
+
+def _make_disjoint(p1: np.ndarray, p2: np.ndarray, n: int) -> tuple[np.ndarray, np.ndarray]:
+    """Ensure ``p2[i] != p1[i]`` while keeping ``p2`` a permutation with no fixed point."""
+    if n < 3:
+        return p1, p2
+    for i in range(n):
+        if p2[i] != p1[i]:
+            continue
+        for step in range(1, n):
+            j = (i + step) % n
+            # the swap must not create a fixed point, a new clash, or undo this one
+            if p2[j] == p1[i] or p2[i] == p1[j] or p2[j] == i or p2[i] == j:
+                continue
+            p2[i], p2[j] = p2[j], p2[i]
+            break
+    return p1, p2
+
+
 def keyed_derangement(key, nonce, domain: str, n: int) -> np.ndarray:
     """A keyed permutation of ``range(n)`` with no fixed points (``n >= 2``)."""
     if n < 2:

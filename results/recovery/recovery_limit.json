@@ -12,6 +12,51 @@
   "size": 256,
   "rows": [
     {
+      "layout": "spread",
+      "fraction": 0.2,
+      "pixels": 18122,
+      "untouched_db": 12.465740291006895,
+      "repaired_db": 30.070086175094758,
+      "ceiling_db": 30.66218424913103,
+      "headroom_db": 0.5920980740362722,
+      "restored_fraction": 1.0,
+      "inpainted_fraction": 0.0
+    },
+    {
+      "layout": "spread",
+      "fraction": 0.35,
+      "pixels": 56363,
+      "untouched_db": 11.295576858674385,
+      "repaired_db": 27.588124973721925,
+      "ceiling_db": 28.039843861293946,
+      "headroom_db": 0.45171888757202083,
+      "restored_fraction": 1.0,
+      "inpainted_fraction": 0.0
+    },
+    {
+      "layout": "spread",
+      "fraction": 0.5,
+      "pixels": 114014,
+      "untouched_db": 10.740931247816896,
+      "repaired_db": 28.083626033506718,
+      "ceiling_db": 28.826385217587337,
+      "headroom_db": 0.7427591840806187,
+      "restored_fraction": 0.9975284231339595,
+      "inpainted_fraction": 0.002471576866040534
+    },
+    {
+      "layout": "spread",
+      "fraction": 0.65,
+      "pixels": 191820,
+      "untouched_db": 10.449513672362174,
+      "repaired_db": 25.3175488421781,
+      "ceiling_db": 29.35637045060337,
+      "headroom_db": 4.038821608425273,
+      "restored_fraction": 0.8831597180391243,
+      "inpainted_fraction": 0.11684028196087567
+    },
+    {
+      "layout": "random",
       "fraction": 0.2,
       "pixels": 18119,
       "untouched_db": 12.465024921576525,
@@ -22,6 +67,7 @@
       "inpainted_fraction": 0.002551020408163265
     },
     {
+      "layout": "random",
       "fraction": 0.35,
       "pixels": 56359,
       "untouched_db": 11.29526801249385,
@@ -32,6 +78,7 @@
       "inpainted_fraction": 0.02823565323565324
     },
     {
+      "layout": "random",
       "fraction": 0.5,
       "pixels": 114003,
       "untouched_db": 10.740512973328546,
@@ -40,6 +87,17 @@
       "headroom_db": 3.0982780809211157,
       "restored_fraction": 0.9177273850716757,
       "inpainted_fraction": 0.08227261492832426
+    },
+    {
+      "layout": "random",
+      "fraction": 0.65,
+      "pixels": 191811,
+      "untouched_db": 10.449309970520078,
+      "repaired_db": 24.244844382407898,
+      "ceiling_db": 29.35404340547558,
+      "headroom_db": 5.109199023067681,
+      "restored_fraction": 0.7831428517884919,
+      "inpainted_fraction": 0.21685714821150817
     }
   ]
 }

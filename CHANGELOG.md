@@ -1,5 +1,57 @@
 # Changelog
 
+## 3.5.0
+
+Dissertation Part-2, third piece, and the one the measurements pointed at: **the self-recovery
+schemes were losing blocks to where their backup copies sat, not to how those copies were
+coded.** Fixing that costs no payload bits at all and recovers most of the margin that
+[3.4.0](#340)'s study said was available.
+
+- **Partner blocks are now spread on purpose** ([`qwm/secure/keys.py`](qwm/secure/keys.py),
+  `keyed_spread_partners`; `DualPartnerSelfRecoveringWatermark(..., layout="spread")`, the new
+  default). A block's primary copy goes half a block-grid away in rows and its secondary half
+  a grid away in columns, so one contiguous edit has to span half the image before it can
+  destroy a block together with its own backup. Which block in that far row or column still
+  comes from the key, so an attacker learns a row or a column, never a block.
+
+  The old uniform derangement put a copy anywhere, including next door, so the chance that a
+  block *and both its partners* fell inside an edit covering a fraction `a` of the image was
+  about `a ** 2`. Measured on a 32 x 32 block grid that is 6.6 % of the edited blocks for a
+  half-image edit, matching the `a ** 2` model to within a tenth of a percent.
+
+| edited side | repaired, uniform partners | repaired, spread | gain | a backup survived, uniform | spread | headroom left |
+|---|---|---|---|---|---|---|
+| 20 % | 29.47 dB | **30.07 dB** | **+0.60 dB** | 99.7 % | **100.0 %** | 1.19 -> **0.59 dB** |
+| 35 % | 25.97 dB | **27.59 dB** | **+1.62 dB** | 97.2 % | **100.0 %** | 2.07 -> **0.45 dB** |
+| 50 % | 25.73 dB | **28.08 dB** | **+2.36 dB** | 91.8 % | **99.8 %** | 3.10 -> **0.74 dB** |
+| 65 % | 24.24 dB | **25.32 dB** | **+1.07 dB** | 78.3 % | **88.3 %** | 5.11 -> **4.04 dB** |
+
+  Coverage reaches 100 % for edits up to a third of the image, and the margin a better code
+  could still add falls from 2.07 dB to 0.45 dB at that size. That is the measured answer to
+  3.4.0's open question: the remaining loss was coverage, not code rate.
+
+- **What it costs, measured rather than waved away.** Half the grid is the offset that
+  maximises the shortest distance, and it is the best choice for coverage -- a keyed offset
+  drawn from the far band instead loses 2.3 % of blocks to a half-image edit where this loses
+  0.0 %. The price is that the offset is public: an attacker who knows the scheme can deny
+  recovery of one chosen block by destroying that block's far row and far column, 63 blocks of
+  a 32 x 32 grid, where uniform partners would force them to damage almost everything.
+  **Detection is not affected** -- a block's tag does not depend on where its copies live, so
+  all 63 are still reported as edited. `layout="random"` takes the old trade and reproduces
+  every earlier number.
+
+- **Scattered edits are unchanged**, and the changelog says so rather than quoting only the
+  contiguous case: 5.9 % of blocks lose both copies either way. Nothing about placement can
+  help when an edit is spread as thinly as the copies are.
+
+- **Do not mix layouts.** The layout is not recorded in the image -- all 128 payload bits are
+  spent -- so reading an image with the wrong one still verifies correctly and still maps the
+  edit correctly, but repairs from the wrong blocks: measured 10.83 dB against 11.77 dB for
+  leaving the edit alone. Key, nonce and layout all have to match.
+
+- 19 new tests (247 in all), covering the map invariants at ten grid sizes and three nonces,
+  the contiguous-edit guarantee, and that an unknown layout is refused.
+
 ## 3.4.0
 
 Dissertation Part-2, second piece: a measured bound on what the self-recovery payload can

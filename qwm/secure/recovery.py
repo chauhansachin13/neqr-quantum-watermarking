@@ -34,7 +34,7 @@ from dataclasses import dataclass, field
 import cv2
 import numpy as np
 
-from qwm.secure.keys import ToeplitzMAC, keyed_derangement
+from qwm.secure.keys import ToeplitzMAC, keyed_derangement, keyed_spread_partners
 
 RBLOCK = 4
 SUB = 2
@@ -411,12 +411,18 @@ class DualPartnerSelfRecoveringWatermark:
     block = RBLOCK8
     RECONSTRUCTIONS = ("bicubic", "interpolate", "flat")
 
-    def __init__(self, key, nonce=b"", reconstruction: str = "bicubic"):
+    #: where a block's two copies are placed; see :func:`qwm.secure.keys.keyed_spread_partners`
+    LAYOUTS = ("spread", "random")
+
+    def __init__(self, key, nonce=b"", reconstruction: str = "bicubic", layout: str = "spread"):
         if reconstruction not in self.RECONSTRUCTIONS:
             raise ValueError(f"reconstruction must be one of {self.RECONSTRUCTIONS}")
+        if layout not in self.LAYOUTS:
+            raise ValueError(f"layout must be one of {self.LAYOUTS}")
         self.key = key
         self.nonce = nonce
         self.reconstruction = reconstruction
+        self.layout = layout
 
     def _domain(self, shape: tuple[int, int], channel: int) -> str:
         return f"recover8x8|{shape[0]}x{shape[1]}|ch{channel}"
@@ -430,9 +436,19 @@ class DualPartnerSelfRecoveringWatermark:
         return ToeplitzMAC(self.key, self.nonce, self._domain((h, w), channel), nb, MSG_BITS8, TAG_BITS8)
 
     def partners(self, shape: tuple[int, int], channel: int = 0) -> tuple[np.ndarray, np.ndarray]:
+        """Which block carries each block's primary and secondary copy.
+
+        ``layout="spread"`` puts them half a block-grid away, so one contiguous edit
+        cannot take a block and its copy until it spans half the image; ``layout="random"``
+        is the uniform derangement the scheme used before, kept so earlier numbers can be
+        reproduced.
+        """
         h, w = self._cropped_shape(shape)
-        nb = (h // RBLOCK8) * (w // RBLOCK8)
-        return _disjoint_derangement_pair(self.key, self.nonce, self._domain((h, w), channel), nb)
+        hb, wb = h // RBLOCK8, w // RBLOCK8
+        domain = self._domain((h, w), channel)
+        if self.layout == "random":
+            return _disjoint_derangement_pair(self.key, self.nonce, domain, hb * wb)
+        return keyed_spread_partners(self.key, self.nonce, domain, hb, wb)
 
     @staticmethod
     def encode_primary(blocks: np.ndarray) -> np.ndarray:
