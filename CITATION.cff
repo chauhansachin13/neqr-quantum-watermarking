@@ -24,7 +24,7 @@ keywords:
   - self-recovery
   - image forensics
 license: MIT
-version: 3.2.0
+version: 3.5.0
 date-released: "2026-12-01"
 references:
   - type: article

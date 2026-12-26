@@ -317,7 +317,7 @@ of other blocks, so coding those copies better is the obvious next improvement. 
 bounds what that is worth, by running the ordinary repair twice: once for real, and once with
 every tampered block repaired from the cover itself -- a payload of unlimited rate.
 
-| spliced area | left alone | repaired | perfect payload | a better code could add at most | a backup survived |
+| spliced side | left alone | repaired | perfect payload | a better code could add at most | a backup survived |
 |---|---|---|---|---|---|
 | 20 % | 12.47 dB | 29.47 dB | 30.66 dB | **1.19 dB** | 99.7 % |
 | 35 % | 11.30 dB | 25.97 dB | 28.04 dB | **2.07 dB** | 97.2 % |
@@ -345,16 +345,26 @@ that term for contiguous edits, and costs no payload bits.
 | edited side | repaired, uniform partners | repaired, spread | gain | a backup survived, uniform | spread | headroom left |
 |---|---|---|---|---|---|---|
 | 20 % | 29.47 dB | **30.07 dB** | **+0.60 dB** | 99.7 % | **100.0 %** | 1.19 -> **0.59 dB** |
-| 35 % | 25.97 dB | **27.59 dB** | **+1.62 dB** | 97.2 % | **100.0 %** | 2.07 -> **0.45 dB** |
-| 50 % | 25.73 dB | **28.08 dB** | **+2.36 dB** | 91.8 % | **99.8 %** | 3.10 -> **0.74 dB** |
-| 65 % | 24.24 dB | **25.32 dB** | **+1.07 dB** | 78.3 % | **88.3 %** | 5.11 -> **4.04 dB** |
+| 35 % | 25.97 dB | **27.59 dB** | **+1.61 dB** | 97.2 % | **100.0 %** | 2.07 -> **0.45 dB** |
+| 50 % | 25.73 dB | **28.12 dB** | **+2.40 dB** | 91.8 % | **99.9 %** | 3.10 -> **0.70 dB** |
+| 65 % | 24.26 dB | **25.04 dB** | **+0.79 dB** | 78.3 % | **87.7 %** | 5.10 -> **4.31 dB** |
 
-Coverage reaches 100 % for edits up to a third of the image. The cost is that the offset is
-public, so an attacker who knows the scheme can deny recovery of one chosen block by
-destroying its far row and far column (63 blocks of a 32 x 32 grid); detection is unaffected,
-since a tag does not depend on where the copies live. Scattered edits are unchanged. Pass
-`layout="random"` for the previous behaviour -- but do not mix the two on one image, because
-the layout is not recorded in it and the wrong one repairs from the wrong blocks.
+Coverage reaches 100 % for edits up to a third of the image side. Two costs, both measured:
+
+| edit shape, all a quarter of the grid | spread | uniform partners |
+|---|---|---|
+| one square | **0.0 %** | 6.1 % |
+| one 16-row band | **0.0 %** | 25.0 % |
+| two 8-row bands exactly 16 rows apart | 50.2 % | **24.6 %** |
+
+The offset is public, so spreading wins outright against any ordinary edit and loses by a
+factor of two against one shaped around the offset, where every block of the first band keeps
+its primary copy in the second. Denying recovery of one *chosen* block costs 63 blocks of a
+32 x 32 grid, against nearly everything for uniform partners. Detection is unaffected either
+way -- a block's tag is recomputed from its own bits, without consulting the map -- though the
+tag *value* depends on the layout, which is why the layout is part of the MAC domain. Scattered
+edits are unchanged. Pass `layout="random"` for the previous behaviour; a photo protected before
+v3.5.0 is read correctly by PhotoShield and by `qwm verify --layout random`.
 
 ### 2. Hardware-efficient circuits (`qwm resources`, `qwm nisq`)
 
@@ -615,7 +625,7 @@ docs/                  IMPROVEMENTS.md (v2/v3), algorithm.md (v1), images/
 scripts/               reproduce_all.sh, worked_example.py, train_classifier.py,
                        build_site.py and browser_check.mjs (build and test the live demo)
 run_photoshield.*      start files for Windows (.bat), macOS (.command) and Linux (.sh)
-tests/                 pytest suite (219 tests)
+tests/                 pytest suite (261 tests)
 results/               generated tables and figures
 ```
 

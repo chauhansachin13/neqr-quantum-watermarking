@@ -425,7 +425,19 @@ class DualPartnerSelfRecoveringWatermark:
         self.layout = layout
 
     def _domain(self, shape: tuple[int, int], channel: int) -> str:
-        return f"recover8x8|{shape[0]}x{shape[1]}|ch{channel}"
+        """The MAC domain, which the layout is part of.
+
+        Which source block's code a carrier holds is fixed by the layout, and that code is
+        inside the signed message, so two layouts of one cover sign *different* messages.
+        Leaving the layout out of the domain gave them byte-identical tags, and a block
+        could then be lifted from one file into the other with no change to any tag: an
+        adversarial review built that forgery, 70 pixels changed and ``verify`` reporting
+        nothing.  It also means a file read under the wrong layout now fails loudly instead
+        of repairing itself from the wrong blocks.  ``random`` keeps the 3.4.0 string, so
+        images protected before this release still verify unchanged.
+        """
+        base = f"recover8x8|{shape[0]}x{shape[1]}|ch{channel}"
+        return base if self.layout == "random" else f"{base}|{self.layout}"
 
     def _cropped_shape(self, shape: tuple[int, int]) -> tuple[int, int]:
         return (shape[0] // RBLOCK8) * RBLOCK8, (shape[1] // RBLOCK8) * RBLOCK8

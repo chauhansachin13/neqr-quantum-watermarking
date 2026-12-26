@@ -401,3 +401,66 @@ def test_no_small_region_can_orphan_a_block():
             )
             # and every secondary copy stays in its far column, which is what makes that true
             assert ((p2 % wb) == ((i % wb) + wb // 2) % wb).all()
+
+
+def test_the_layout_is_part_of_what_the_tag_signs():
+    """Two layouts of one cover must not share tag material.
+
+    Which source block's code a carrier holds is fixed by the layout, and that code is
+    inside the signed message, so the two layouts sign different messages.  While they
+    shared a MAC domain their tags were byte-identical, and a review lifted a block from
+    one file into the other -- 70 pixels changed, ``verify`` reporting nothing at all.
+    """
+    from conftest import standard_image
+
+    from qwm.secure.recovery import DualPartnerSelfRecoveringWatermark
+
+    cover = standard_image("camera", 256)
+    spread = DualPartnerSelfRecoveringWatermark("study-key", "camera", layout="spread")
+    random_ = DualPartnerSelfRecoveringWatermark("study-key", "camera", layout="random")
+    assert spread._domain((256, 256), 0) != random_._domain((256, 256), 0)
+    assert not np.array_equal(spread.mac(cover.shape, 0)._diag, random_.mac(cover.shape, 0)._diag)
+
+    # the review's forgery: paste the other file's copies into this one's carriers
+    marked, other = spread.embed(cover), random_.embed(cover)
+    forged = marked.copy()
+    for part in spread.partners(cover.shape, 0):
+        block = int(part[17 * 32 + 9])
+        r, c = divmod(block, 32)
+        forged[r * 8 : (r + 1) * 8, c * 8 : (c + 1) * 8] = other[r * 8 : (r + 1) * 8, c * 8 : (c + 1) * 8]
+    assert not np.array_equal(forged, marked), "the splice must actually change the file"
+    assert spread.verify(forged).any(), "a cross-layout splice must be reported"
+
+
+def test_the_old_layout_keeps_its_domain_and_fails_loudly_under_the_new_one():
+    """An image protected before v3.5.0 must still verify, and must not be mis-repaired."""
+    from conftest import standard_image
+
+    from qwm.secure.recovery import DualPartnerSelfRecoveringWatermark
+
+    cover = standard_image("camera", 128)
+    old = DualPartnerSelfRecoveringWatermark("secret", "cam", layout="random")
+    assert old._domain((128, 128), 0) == "recover8x8|128x128|ch0", "3.4.0 files must still read"
+    marked = old.embed(cover)
+    assert not old.verify(marked).any()
+    # read under the new default it fails loudly, instead of repairing from the wrong blocks
+    new = DualPartnerSelfRecoveringWatermark("secret", "cam", layout="spread")
+    assert new.verify(marked).mean() > 0.9
+
+
+def test_the_second_partner_map_is_keyed_independently_of_the_first():
+    """p2 must not be a published function of p1.
+
+    The column permutations draw their own keystream words; a review showed that reusing
+    p1's words -- a one-line slip -- let 1022 of 1024 of p2's entries be predicted from p1
+    alone, and that the whole suite still passed.  This pins it.
+    """
+    from qwm.secure.keys import keyed_spread_partners
+
+    hb = wb = 32
+    p1, p2 = keyed_spread_partners("secret", b"img", "32x32", hb, wb)
+    # if p2's row within a column came from p1's permutation of the matching row, these
+    # would agree almost everywhere; keyed independently they agree about by chance
+    predicted = np.array([(p1[i] % wb) * wb + ((i % wb) + wb // 2) % wb for i in range(hb * wb)])
+    agree = int(np.sum(predicted == p2))
+    assert agree < 0.1 * hb * wb, f"p2 is predictable from p1: {agree} of {hb * wb} entries agree"

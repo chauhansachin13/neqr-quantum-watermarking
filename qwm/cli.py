@@ -102,7 +102,9 @@ def _keyed_scheme(mode: str, key: str | None, nonce: str, args=None):
             delta=getattr(args, "delta", None),
             design_quality=getattr(args, "design_quality", 90) or 90,
         )
-    return DualPartnerSelfRecoveringWatermark(key, nonce)
+    # recovery-dual only: an image protected before v3.5.0 keeps its backup copies in
+    # different blocks, so repairing it needs --layout random
+    return DualPartnerSelfRecoveringWatermark(key, nonce, layout=getattr(args, "layout", "spread") or "spread")
 
 
 def cmd_embed(args) -> int:
@@ -466,6 +468,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--mode", choices=("paper", "lsb", "opap") + KEYED_MODES, default="paper", help="paper/lsb/opap = base scheme; keyed*/recovery* = proposed blind schemes; semifragile = survives mild JPEG")
     s.add_argument("--key", help="secret key (keyed / recovery / semifragile modes)")
     s.add_argument("--nonce", default="", help="per-image nonce, e.g. an image ID (keyed / recovery / semifragile modes)")
+    s.add_argument("--layout", choices=("spread", "random"), default="spread", help="recovery-dual: where backup copies sit; random reads images protected before v3.5.0")
     _semifragile_options(s)
     s.add_argument("--size", type=int, default=None, help="resize to NxN (default: 256 for named samples, native size for local files; 0=native)")
     s.add_argument("--save-watermark", help="save the generated watermark bits as .npy (base scheme)")
@@ -476,6 +479,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--mode", choices=("lsb", "opap") + KEYED_MODES, default="keyed")
     s.add_argument("--key", default=None)
     s.add_argument("--nonce", default="")
+    s.add_argument("--layout", choices=("spread", "random"), default="spread", help="recovery-dual: where backup copies sit; random reads images protected before v3.5.0")
     s.add_argument("--reference", help=".npy file with reference watermark bits (for lsb/opap modes)")
     s.add_argument("--overlay", help="write the image with failed blocks highlighted")
     s.add_argument("--recovered", help="recovery mode: write the repaired image")
@@ -584,7 +588,12 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--donor", default="chelsea", help="image spliced in")
     s.add_argument("--key", default="study-key")
     s.add_argument("--seed", type=int, default=5)
-    s.add_argument("--layouts", default="spread,random", help="partner layouts to compare")
+    s.add_argument(
+        "--layouts",
+        default="spread,random",
+        type=_layout_list,
+        help="partner layouts to compare, comma separated: spread, random, or both",
+    )
     s.add_argument("--out", default="results/recovery")
     s.set_defaults(func=cmd_recovery_limit)
 
@@ -611,6 +620,20 @@ def _semifragile_options(parser) -> None:
     parser.add_argument("--design-quality", type=int, default=90, help="semifragile: the mildest JPEG quality the mark should survive (default 90)")
 
 
+def _layout_list(value: str) -> list[str]:
+    """Parse and check --layouts, so a typo is an argparse error and not a traceback."""
+    from qwm.secure.recovery import DualPartnerSelfRecoveringWatermark
+
+    allowed = DualPartnerSelfRecoveringWatermark.LAYOUTS
+    names = [x.strip() for x in value.split(",") if x.strip()]
+    if not names:
+        raise argparse.ArgumentTypeError(f"name at least one layout: {', '.join(allowed)}")
+    for name in names:
+        if name not in allowed:
+            raise argparse.ArgumentTypeError(f"invalid layout {name!r} (choose from {', '.join(allowed)})")
+    return names
+
+
 def cmd_recovery_limit(args) -> int:
     """Measure what a better recovery payload could still buy, and what it could not.
 
@@ -632,9 +655,16 @@ def cmd_recovery_limit(args) -> int:
     from qwm.secure.recovery import RBLOCK8, SUB, DualPartnerSelfRecoveringWatermark
     from qwm.tamper import apply_manipulation
 
-    names = args.images.split(",") if args.images else default_image_set(args.count + 1)
-    # splicing the donor into itself changes nothing, which would score as a perfect repair
-    names = [n for n in names if n != args.donor][: args.count]
+    # default_image_set's parameter is an "offline" flag, not a count, so the old
+    # default_image_set(args.count + 1) returned the same eight names whatever --count said
+    # -- the offline ones, by accident, which is what keeps this study network-free.  That
+    # is now deliberate, matching the semi-fragile study.  Dropping the donor leaves seven
+    # covers, so --count above seven cannot add more.  A named --images list is taken whole.
+    if args.images:
+        names = [n.strip() for n in args.images.split(",") if n.strip()]
+    else:
+        # splicing the donor into itself changes nothing, which would score as a perfect repair
+        names = [n for n in default_image_set(offline=True) if n != args.donor][: args.count]
     donor = load_image(args.donor, args.size)
     rows = []
 
@@ -702,7 +732,7 @@ def cmd_recovery_limit(args) -> int:
             }
         )
 
-    for layout in [x.strip() for x in args.layouts.split(",") if x.strip()]:
+    for layout in args.layouts:
         for frac in [float(x) for x in args.fractions.split(",")]:
             r = one(layout, frac)
             if r is None:

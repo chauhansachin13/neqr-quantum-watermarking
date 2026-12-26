@@ -155,7 +155,9 @@ def test_embed_tags_the_protected_photo(server):
     _, emb = _post(base + "/api/embed", {"image": "coins", "mode": "recovery-dual", "key": "pw", "nonce": "abcd1234xy"})
     assert emb["photo_id"] == "abcd1234xy" and emb["download_name"] == "photoshield_abcd1234xy.png"
     tag = json.loads(png_read_text(data_url_bytes(emb["watermarked"]), "PhotoShield"))
-    assert tag == {"v": 1, "mode": "recovery-dual", "id": "abcd1234xy"}
+    # v2 adds the layout, so a photo protected by 3.4.0 (v1, no layout) is still read with
+    # the placement it was made with instead of being repaired from the wrong blocks
+    assert tag == {"v": 2, "mode": "recovery-dual", "id": "abcd1234xy", "layout": "spread"}
     # an ID that is not safe for a file name, and a mode without a key
     _, odd = _post(base + "/api/embed", {"image": "coins", "mode": "keyed", "key": "pw", "nonce": "my photo/1"})
     assert odd["download_name"] == "photoshield_protected.png"
@@ -218,3 +220,32 @@ def test_edits_can_stack(server):
     assert alone["changed_pixels"] == one["changed_pixels"]
     _, clean = _post(base + "/api/attack", {"session": sid, "kind": "none"})
     assert clean["changed_pixels"] == 0
+
+
+def test_a_photo_protected_before_the_layout_change_still_checks_out(server):
+    """A v1 file names no layout, so both have to be tried.
+
+    Until v3.5.0 the backup copies went anywhere; now they are spread on purpose.  The two
+    placements sign different tags, so a 3.4.0 photo read with the new default reports as
+    wholly tampered -- which is why the check endpoint tries the old placement as well.
+    Before the layout was part of the tag it instead verified cleanly and then repaired
+    itself from the wrong blocks, scoring below leaving the edit alone.
+    """
+    from qwm.data import load_image
+    from qwm.secure.recovery import DualPartnerSelfRecoveringWatermark
+
+    base, _ = server
+    cover = load_image("coins", 128)
+    old_tag = {"v": 1, "mode": "recovery-dual", "id": "oldphoto12"}
+    marked = DualPartnerSelfRecoveringWatermark("pw", "oldphoto12", layout="random").embed(cover)
+
+    status, ok = _post(base + "/api/check", {"upload": to_data_url(marked, old_tag), "key": "pw"})
+    assert status == 200 and ok["verdict"] == "authentic" and ok["matches"]
+
+    edited = marked.copy()
+    edited[40:70, 40:70] = 0
+    status, bad = _post(base + "/api/check", {"upload": to_data_url(edited, old_tag), "key": "pw"})
+    assert status == 200 and bad["verdict"] == "tampered" and bad["matches"]
+    # the edit is found, not the whole picture -- that is the sign the right layout was used
+    assert 0 < bad["blocks_failed"] < 0.3 * bad["blocks_total"]
+    assert bad["restored_fraction"] > 0.8

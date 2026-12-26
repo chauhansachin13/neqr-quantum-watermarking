@@ -12,42 +12,74 @@ coded.** Fixing that costs no payload bits at all and recovers most of the margi
   default). A block's primary copy goes half a block-grid away in rows and its secondary half
   a grid away in columns, so one contiguous edit has to span half the image before it can
   destroy a block together with its own backup. Which block in that far row or column still
-  comes from the key, so an attacker learns a row or a column, never a block.
+  comes from the key.
+
+  That last point buys less than it looks, and the first draft of this entry overstated it.
+  Embedding leaves the top six bits of every pixel untouched, so an attacker can re-encode
+  the published image and match the codes a carrier holds against every block's own code:
+  a review pinned the primary partner exactly for all 1024 blocks of two test images that
+  way. The key hides the map from someone who has only the key-less description, not from
+  someone holding the marked file. Placement is a robustness measure, not a secret.
 
   The old uniform derangement put a copy anywhere, including next door, so the chance that a
-  block *and both its partners* fell inside an edit covering a fraction `a` of the image was
-  about `a ** 2`. Measured on a 32 x 32 block grid that is 6.6 % of the edited blocks for a
-  half-image edit, matching the `a ** 2` model to within a tenth of a percent.
+  block *and both its partners* fell inside an edit spanning a fraction `a` of the image's
+  *side* was about `a ** 2`. Measured on a 32 x 32 block grid that is 6.1 % of the edited
+  blocks for a square half the image wide -- a quarter of its area -- matching `a ** 2` =
+  6.25 % to within a sixth of a percent. Every "edited side" figure below is a side, not an
+  area; a square of side 0.50 covers 25 % of the pixels.
 
 | edited side | repaired, uniform partners | repaired, spread | gain | a backup survived, uniform | spread | headroom left |
 |---|---|---|---|---|---|---|
 | 20 % | 29.47 dB | **30.07 dB** | **+0.60 dB** | 99.7 % | **100.0 %** | 1.19 -> **0.59 dB** |
-| 35 % | 25.97 dB | **27.59 dB** | **+1.62 dB** | 97.2 % | **100.0 %** | 2.07 -> **0.45 dB** |
-| 50 % | 25.73 dB | **28.08 dB** | **+2.36 dB** | 91.8 % | **99.8 %** | 3.10 -> **0.74 dB** |
-| 65 % | 24.24 dB | **25.32 dB** | **+1.07 dB** | 78.3 % | **88.3 %** | 5.11 -> **4.04 dB** |
+| 35 % | 25.97 dB | **27.59 dB** | **+1.61 dB** | 97.2 % | **100.0 %** | 2.07 -> **0.45 dB** |
+| 50 % | 25.73 dB | **28.12 dB** | **+2.40 dB** | 91.8 % | **99.9 %** | 3.10 -> **0.70 dB** |
+| 65 % | 24.26 dB | **25.04 dB** | **+0.79 dB** | 78.3 % | **87.7 %** | 5.10 -> **4.31 dB** |
 
   Coverage reaches 100 % for edits up to a third of the image, and the margin a better code
   could still add falls from 2.07 dB to 0.45 dB at that size. That is the measured answer to
   3.4.0's open question: the remaining loss was coverage, not code rate.
 
-- **What it costs, measured rather than waved away.** Half the grid is the offset that
-  maximises the shortest distance, and it is the best choice for coverage -- a keyed offset
-  drawn from the far band instead loses 2.3 % of blocks to a half-image edit where this loses
-  0.0 %. The price is that the offset is public: an attacker who knows the scheme can deny
-  recovery of one chosen block by destroying that block's far row and far column, 63 blocks of
-  a 32 x 32 grid, where uniform partners would force them to damage almost everything.
-  **Detection is not affected** -- a block's tag does not depend on where its copies live, so
-  all 63 are still reported as edited. `layout="random"` takes the old trade and reproduces
-  every earlier number.
+- **What it costs, including the case where it loses.** The `hb // 2` offset is public, and
+  an attacker who knows it can shape an edit around it. Measured on a 32 x 32 grid over 24
+  keys, every shape covering a quarter of the grid:
+
+  | edit shape, all a quarter of the grid | spread | uniform partners |
+  |---|---|---|
+  | one square | **0.0 %** | 6.1 % |
+  | one 16-row band | **0.0 %** | 25.0 % |
+  | two 8-row bands exactly 16 rows apart | 50.2 % | **24.6 %** |
+  | 16 single rows, each paired with r + 16 | 50.2 % | **24.6 %** |
+
+  So spreading wins outright against any ordinary edit -- a crop, a paste, a stripe -- and
+  loses by a factor of two against an edit built around the offset, because every block in
+  the first band keeps its primary copy in the second. A review found this; the first draft
+  of this entry claimed only an advantage. Denying recovery of one *chosen* block likewise
+  costs 63 blocks of a 32 x 32 grid where uniform partners would cost nearly everything.
+  `layout="random"` takes the old trade and reproduces every earlier number.
 
 - **Scattered edits are unchanged**, and the changelog says so rather than quoting only the
   contiguous case: 5.9 % of blocks lose both copies either way. Nothing about placement can
   help when an edit is spread as thinly as the copies are.
 
-- **Do not mix layouts.** The layout is not recorded in the image -- all 128 payload bits are
-  spent -- so reading an image with the wrong one still verifies correctly and still maps the
-  edit correctly, but repairs from the wrong blocks: measured 10.83 dB against 11.77 dB for
-  leaving the edit alone. Key, nonce and layout all have to match.
+- **The layout is part of what the tag signs** (`_domain` gains a `|spread` suffix;
+  `random` keeps the 3.4.0 string, so photos protected before this release still verify
+  byte for byte). This was wrong in the first draft, which left the layout out and claimed
+  "a block's tag does not depend on where its copies live". The tag *value* does: which
+  source block's code a carrier holds is fixed by the layout, and that code is inside the
+  signed message. Both layouts of one cover therefore signed different messages under
+  byte-identical tags, and a review lifted a block from one file into the other -- pixels
+  changed, `verify` reporting nothing. Signing the layout closes that, and turns reading a
+  file under the wrong layout into a loud failure (every block reported) rather than a
+  silent repair from the wrong blocks, which measured 10.83 dB against 11.77 dB for leaving
+  the edit alone. What does *not* depend on the layout is detection of an ordinary edit:
+  `_check` recomputes the tag from the block's own bits and never consults the map, so all
+  63 blocks of the targeted attack above are still reported.
+
+- **PhotoShield and the CLI keep reading 3.4.0 files.** The PNG side-car is now `v2` and
+  records the layout; a `v1` file names none, so "check a saved photo" tries the old
+  placement as well, and `qwm embed`/`qwm verify` take `--layout random`. Without this a
+  photo protected by 3.4.0 verified clean and then repaired itself from the wrong blocks --
+  reproduced end to end through the real endpoint before the fix.
 
 - **Two faults an adversarial review of this very change found, both fixed here.** The first
   predates the change and affected the old layout too: at three blocks there are only two
@@ -68,9 +100,15 @@ coded.** Fixing that costs no payload bits at all and recovers most of the margi
   50.5 % on 97 x 2. With uniform partners the same figure is 0.3 % to 5.7 %. Before the second
   fix the 32 x 32 figure was 4.3 %, because the swapped blocks were the weak ones.
 
-- 29 new tests (257 in all), covering the map invariants at eighteen grid sizes and five
-  nonces, the three-block case, the smallest-orphaning-region bound, the contiguous-edit
-  guarantee, and that an unknown layout is refused.
+- **Two counting errors of its own, corrected.** The study reports over **seven** covers,
+  not the eight first claimed: `default_image_set`'s parameter is an offline flag, not a
+  count, so `default_image_set(args.count + 1)` always returned the same eight names and
+  dropping the donor left seven whatever `--count` said. `--count` now means what it says,
+  and `--images` is no longer silently truncated by it. The test count went from 233 to
+  **261**, not the "19 new (247)" first published.
+
+- `--layouts` is validated by argparse instead of dying in a traceback on a typo or writing
+  an empty results file on an empty value, and `keyed_spread_partners` is exported.
 
 ## 3.4.0
 
@@ -86,9 +124,11 @@ that could possibly be worth, and reports honestly that the proposal does not de
   once with every tampered block repaired from the cover itself, which is a payload of
   unlimited rate. The gap between the two is the entire budget available to any better code,
   so a proposal promising more than the gap is wrong before it is written. Measured over
-  eight 256 x 256 photographs, pooled over every changed pixel:
+  seven 256 x 256 photographs, pooled over every changed pixel (the entry first said
+  eight; `default_image_set`'s parameter is an offline flag, not a count, so the study
+  always ran on the same list less the donor):
 
-  | spliced area | left alone | repaired | perfect payload | a better code could add at most | a backup survived |
+  | spliced side | left alone | repaired | perfect payload | a better code could add at most | a backup survived |
   |---|---|---|---|---|---|
   | 20 % | 12.47 dB | 29.47 dB | 30.66 dB | **1.19 dB** | 99.7 % |
   | 35 % | 11.30 dB | 25.97 dB | 28.04 dB | **2.07 dB** | 97.2 % |

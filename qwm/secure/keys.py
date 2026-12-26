@@ -7,7 +7,7 @@ domain separation so that independent streams never overlap:
 
 ``keystream(key, nonce, domain, n)`` = SHAKE-256("qwm-v2" | domain | key | nonce)[:n]
 
-Two primitives are built on top of it.
+Three primitives are built on top of it.
 
 * :class:`ToeplitzMAC` - a one-time message authentication code
   ``tag = T_b . m  xor  c_b`` over GF(2), with a fresh random Toeplitz matrix
@@ -35,7 +35,14 @@ from dataclasses import dataclass
 
 import numpy as np
 
-__all__ = ["keystream", "keystream_bits", "ToeplitzMAC", "keyed_derangement", "to_bytes"]
+__all__ = [
+    "keystream",
+    "keystream_bits",
+    "ToeplitzMAC",
+    "keyed_derangement",
+    "keyed_spread_partners",
+    "to_bytes",
+]
 
 _PREFIX = b"qwm-v2"
 
@@ -159,29 +166,44 @@ def keyed_spread_partners(key, nonce, domain: str, hb: int, wb: int) -> tuple[np
     like that: they are contiguous.  So for an edited region covering a fraction ``a`` of
     the image, the chance that a block *and both its partners* fall inside it is about
     ``a ** 2``, and those blocks have no surviving copy to repair from.  Measured on a
-    32 x 32 block grid, that is 6.6 % of the edited blocks when the edit is half the image
-    wide, which matches the ``a ** 2`` model exactly.
+    32 x 32 block grid, that is 6.1 % of the edited blocks when the edit is a square half
+    the image wide -- a quarter of its area -- against ``a ** 2`` = 6.25 %.
 
     This construction removes that term for contiguous edits instead of coding against it.
     The primary copy of block ``(r, c)`` goes to row ``r + hb // 2``, and the secondary to
     column ``c + wb // 2``, so a single edit must span half the grid in one direction
     before it can take a block and its primary copy, and half the other way for the
-    secondary.  Which block in that far row or column is still chosen by the key, so an
-    attacker learns the row or the column, never the block.
+    secondary.  Which block in that far row or column is still chosen by the key.
+
+    That hides the map from someone reading this description, not from someone holding the
+    marked file: embedding leaves the top six bits of every pixel alone, so re-encoding the
+    published image and matching the carried codes against each block's own code pins the
+    primary partner exactly.  Treat placement as a robustness measure, not a secret.
 
     Edits that are *not* contiguous -- scattered single blocks -- are unaffected: nothing
     about where copies are placed can help when the edit is spread as thinly as the copies.
 
-    **What this costs.** Half the grid is the offset that maximises the shortest distance,
-    and measurement agrees it is the best choice for coverage: a keyed offset drawn from
-    the far band instead loses 2.3 % of blocks to a half-image edit where this loses 0.0 %.
-    The price is that the offset is public, so an attacker who knows the scheme learns
-    which *row* holds a block's primary copy and which *column* holds its secondary, though
-    never which block in them.  Denying recovery of one chosen block therefore means
-    destroying that row and that column -- 63 blocks of a 32 x 32 grid, about 6 % of the
-    image -- where uniform partners would force them to damage almost everything.  Detection
-    is not affected either way, because a block's tag does not depend on where its copies
-    live: those 63 blocks are all still reported as edited.  Pass ``layout="random"`` to
+    **What this costs, including where it loses.** The offset is public, so an edit can be
+    shaped around it.  Over 24 keys on a 32 x 32 grid, for edits all covering a quarter of
+    the grid, the share of edited blocks left with no surviving copy is:
+
+    =========================================  ========  ==================
+    edit shape                                   spread   uniform partners
+    =========================================  ========  ==================
+    one square                                    0.0 %              6.1 %
+    one 16-row band                               0.0 %             25.0 %
+    two 8-row bands exactly 16 rows apart        50.2 %             24.6 %
+    16 single rows, each paired with ``r + 16``  50.2 %             24.6 %
+    =========================================  ========  ==================
+
+    Spreading wins outright against any ordinary edit and loses by a factor of two against
+    one built around the offset, because every block of the first band keeps its primary
+    copy in the second.  Denying recovery of one *chosen* block likewise costs 63 blocks of
+    a 32 x 32 grid, where uniform partners would cost nearly everything.  Detection is
+    unaffected either way: :meth:`~qwm.secure.recovery.DualPartnerSelfRecoveringWatermark._check`
+    recomputes a block's tag from its own bits and never consults this map, so every one of
+    those 63 blocks is still reported as edited.  (The tag *value* does depend on the
+    layout, which is why it is part of the MAC domain.)  Pass ``layout="random"`` to
     :class:`~qwm.secure.recovery.DualPartnerSelfRecoveringWatermark` to take the old
     trade instead.
     """

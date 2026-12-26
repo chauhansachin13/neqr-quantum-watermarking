@@ -248,7 +248,7 @@ class DemoApp:
             return self.sessions[sid]
 
     @staticmethod
-    def _scheme(mode: str, key: str, nonce: str):
+    def _scheme(mode: str, key: str, nonce: str, layout: str = "spread"):
         from qwm.secure import (
             DualPartnerSelfRecoveringWatermark,
             SecureWatermark,
@@ -261,7 +261,7 @@ class DemoApp:
             return SecureWatermark(key, nonce, optimize=True)
         if mode == "recovery":
             return SelfRecoveringWatermark(key, nonce)
-        return DualPartnerSelfRecoveringWatermark(key, nonce)
+        return DualPartnerSelfRecoveringWatermark(key, nonce, layout=layout)
 
     # -- sample photos ------------------------------------------------------
     def samples(self) -> list[dict]:
@@ -332,16 +332,19 @@ class DemoApp:
             watermarked, ref = embed_image(cover, mode=mode)
             side_bits = int(ref.size)
         else:
-            watermarked = self._scheme(mode, key, nonce).embed(cover)
+            watermarked = self._scheme(mode, key, nonce, "spread").embed(cover)
             side_bits = 0
         t_embed = time.perf_counter() - t0
         q = quality_report(cover, watermarked)
         sid = self._new_session(
-            {"cover": cover, "watermarked": watermarked, "attacked": watermarked.copy(), "mode": mode, "key": key, "nonce": nonce, "ref": ref, "source": source, "last_attack": "no attack"}
+            {"cover": cover, "watermarked": watermarked, "attacked": watermarked.copy(), "mode": mode, "key": key, "nonce": nonce, "layout": "spread", "ref": ref, "source": source, "last_attack": "no attack"}
         )
         # A keyed photo carries its mode and photo ID (neither is secret) inside the PNG,
         # so that "check a photo" can verify a saved file with the password alone.
-        tag = {"v": 1, "mode": mode, "id": nonce} if mode in KEYED_MODES else None
+        # v2 adds the layout: a photo protected by 3.4.0 (v1) has its backup copies in
+        # different blocks, and repairing it as though they were spread would pull them
+        # from the wrong places.  Files without a layout are read the old way.
+        tag = {"v": 2, "mode": mode, "id": nonce, "layout": "spread"} if mode in KEYED_MODES else None
         return {
             "session": sid,
             "cover": to_data_url(cover),
@@ -426,12 +429,12 @@ class DemoApp:
             mode_note = "OPAP adjusts +/-4 MSBs to cut MSE from ~2.5 to ~1.5 (PSNR ~46.4 dB). " if mode == "opap" else ""
             out.update({"ber": bit_error_rate(raw, s["ref"]), "note": f"{mode_note}Non-blind: needs the {s['ref'].size:,} reference bits stored at embedding time; content edits that keep the two LSBs are invisible to it."})
         elif mode in ("keyed", "keyed-opt"):
-            res = self._scheme(mode, s["key"], s["nonce"]).verify(img)
+            res = self._scheme(mode, s["key"], s["nonce"], s.get("layout", "spread")).verify(img)
             tamper, block = res.tamper_map, 2
             opt_note = " Optimal 81-coset embedding raises PSNR to ~46.4 dB with zero receiver changes." if mode == "keyed-opt" else ""
             out["note"] = f"Blind: only the key and nonce are needed. A changed block passes with probability 2^-8.{opt_note}"
         else:
-            res = self._scheme(mode, s["key"], s["nonce"]).recover(img)
+            res = self._scheme(mode, s["key"], s["nonce"], s.get("layout", "spread")).recover(img)
             block = 8 if mode == "recovery-dual" else 4
             tamper = res.tamper_map
             detail = (
@@ -486,17 +489,24 @@ class DemoApp:
             return {"needs_photo_id": True}
         key = str(req.get("key") or "demo-key")
         t0 = time.perf_counter()
-        best_mode, best_share = "", 2.0
-        for mode in [tag["mode"]] if tag.get("mode") in KEYED_MODES else ["recovery-dual", "recovery", "keyed"]:
-            found = self._scheme(mode, key, photo_id).verify(img)
-            found = getattr(found, "tamper_map", found)
-            share = float(np.mean(found)) if found.size else 1.0
-            if share < best_share:
-                best_mode, best_share = mode, share
+        modes = [tag["mode"]] if tag.get("mode") in KEYED_MODES else ["recovery-dual", "recovery", "keyed"]
+        # A photo protected by 3.4.0 carries no layout and has its backup copies elsewhere,
+        # so both layouts are tried unless the file names one.  The layout is part of what
+        # the tag signs, so the wrong one simply fails to verify rather than repairing from
+        # the wrong blocks.
+        layouts = [tag["layout"]] if tag.get("layout") in ("spread", "random") else ["spread", "random"]
+        best_mode, best_layout, best_share = "", "spread", 2.0
+        for mode in modes:
+            for layout in layouts if mode == "recovery-dual" else layouts[:1]:
+                found = self._scheme(mode, key, photo_id, layout).verify(img)
+                found = getattr(found, "tamper_map", found)
+                share = float(np.mean(found)) if found.size else 1.0
+                if share < best_share:
+                    best_mode, best_layout, best_share = mode, layout, share
         mode, block = best_mode, BLOCK_SIZE[best_mode]
         matches = best_share < NO_MATCH_SHARE
         out: dict = {"mode": mode, "photo_id": photo_id, "matches": matches, "checked": to_data_url(img)}
-        scheme = self._scheme(mode, key, photo_id)
+        scheme = self._scheme(mode, key, photo_id, best_layout)
         if mode.startswith("recovery") and matches:
             res = scheme.recover(img)
             tamper = res.tamper_map
@@ -509,7 +519,7 @@ class DemoApp:
         out.update(
             {
                 "session": self._new_session(
-                    {"cover": img, "watermarked": img, "attacked": img, "mode": mode, "key": key, "nonce": photo_id, "ref": None, "source": "upload", "last_attack": "unknown"}
+                    {"cover": img, "watermarked": img, "attacked": img, "mode": mode, "key": key, "nonce": photo_id, "layout": best_layout, "ref": None, "source": "upload", "last_attack": "unknown"}
                 ),
                 "overlay": to_data_url(overlay(img, tamper, block)),
                 "blocks_failed": n_bad,
