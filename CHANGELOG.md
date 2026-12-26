@@ -21,9 +21,9 @@ watermark "cannot prove who owns an image after the image has been compressed or
 
   | carrier bits per block | cell tag | picture quality | innocent JPEG Q95 | Q90 | Q85 | Q75 | a spliced cell caught |
   |---|---|---|---|---|---|---|---|
-  | 2 | `2^-8`  | 41.97 dB | 0.00 % | 0.00 % | 0.13 % | 0.33 % | 100 % |
-  | 4 | `2^-16` | 39.80 dB | 0.00 % | 0.00 % | 0.13 % | 0.65 % | 100 % |
-  | 8 | `2^-32` | 35.08 dB | 0.07 % | 0.39 % | 0.78 % | 2.15 % | 100 % |
+  | 2 | `2^-8`  | 40.57 dB | 0.00 % | 0.00 % | 0.26 % | 0.59 % | 100 % |
+  | 4 | `2^-16` | 38.95 dB | 0.00 % | 0.07 % | 0.20 % | 0.85 % | 100 % |
+  | 8 | `2^-32` | 34.77 dB | 0.20 % | 0.59 % | 1.24 % | 2.73 % | 100 % |
 
   Written text is caught in 94 % of the cells it touches and an erased region in 100 %.
   For comparison, the existing fragile keyed scheme loses 31.5 % of its blocks at JPEG quality
@@ -37,11 +37,17 @@ watermark "cannot prove who owns an image after the image has been compressed or
   embedding then repeats until they read back correctly. That brings `astronaut`, 13 % of whose
   pixels are the pure black of space, down to the same zero false alarms as the other
   photographs. `SemiFragileWatermark.unsettled_blocks` reports anything still unsettled.
+- **One opening is documented and measured, not hidden.** The verifier reads 18 of each
+  block's 64 coefficients, so someone who knows the scheme but not the key can edit a block
+  and put those 18 back; only 3 % of such cells are reported. Because the 18 are the block's
+  low frequencies, the forgery stays 24.0 dB from the protected image where a free splice
+  reaches 12.8 dB, and a test pins that figure. The fragile schemes do not have this opening,
+  because they authenticate every bit of every pixel; it is the price of tolerating JPEG.
 - Colour images are supported, as in the other keyed schemes; a cell fails if it fails in any channel.
 - `qwm robust-study` reproduces the table above. New CLI options `--bits-per-block`, `--delta`
   and `--design-quality`.
 - Stays on the light path: `qwm/robust.py` needs NumPy alone, so it works in the browser build.
-- 9 new tests (228 in all), coverage 87.8 %.
+- 10 new tests (229 in all), coverage 87.9 %.
 
 ## 3.2.0
 

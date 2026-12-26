@@ -141,6 +141,35 @@ def test_bad_input_is_refused(covers):
         SemiFragileWatermark("k", "n", feature_step_ac=0.0)
 
 
+def test_a_coefficient_restoring_forgery_is_held_close_to_the_original(covers):
+    """The known limit of this scheme, pinned so it cannot quietly get worse.
+
+    The verifier reads only some of each block's coefficients, so an attacker who does not
+    know the key can edit a block and then put those coefficients back.  That evades the
+    tag, but the restored coefficients are the block's low frequencies, so whatever the
+    attacker is left with still looks close to the picture they were trying to change.
+    """
+    from qwm.robust import FEATURE_COEFS, _dct, _from_blocks, _idct, _to_blocks
+
+    donor = load_image("baboon", 128)
+    held, free = [], []
+    for i, (name, cover) in enumerate(covers.items()):
+        s = SemiFragileWatermark("secret", name)
+        wm = s.embed(cover)
+        edited, mask = apply_manipulation("splice", wm, np.random.default_rng(i), donor, 0.3)
+        read = list(FEATURE_COEFS) + list(s.coefs)
+        protected = _dct(_to_blocks(wm.astype(np.float64)))
+        attacked = _dct(_to_blocks(edited.astype(np.float64)))
+        for r, c in read:
+            attacked[:, r, c] = protected[:, r, c]
+        forged = np.clip(np.rint(_from_blocks(_idct(attacked), wm.shape)), 0, 255).astype(np.uint8)
+        held.append(psnr(wm[mask], forged[mask]))
+        free.append(psnr(wm[mask], edited[mask]))
+    # the forger cannot get as far from the protected image as a free splice does
+    assert np.mean(held) > np.mean(free) + 6.0
+    assert np.mean(held) > 20.0, f"a forger got to {np.mean(held):.1f} dB; the scheme binds less than it did"
+
+
 LIGHT = """
 import sys
 for name in ("qiskit", "qiskit_aer", "matplotlib", "pandas", "sklearn", "scipy", "skimage", "joblib", "PIL"):

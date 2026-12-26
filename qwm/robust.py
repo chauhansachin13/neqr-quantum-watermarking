@@ -47,12 +47,12 @@ Measured behaviour (``qwm robust-study``, six 256 x 256 photographs)
 ======================  ==========  =================  ======  =====================
 carrier bits per block  quality     innocent JPEG Q95  Q90     a spliced cell caught
 ======================  ==========  =================  ======  =====================
-2 (tag ``2 ** -8``)     41.97 dB    0.00 %             0.00 %   100 %
-4 (tag ``2 ** -16``)    39.80 dB    0.00 %             0.00 %   100 %
-8 (tag ``2 ** -32``)    35.08 dB    0.07 %             0.39 %   100 %
+2 (tag ``2 ** -8``)     40.57 dB    0.00 %             0.00 %  100 %
+4 (tag ``2 ** -16``)    38.95 dB    0.00 %             0.07 %  100 %
+8 (tag ``2 ** -32``)    34.77 dB    0.20 %             0.59 %  100 %
 ======================  ==========  =================  ======  =====================
 
-Written text is caught in 94 % of the cells it touches and an erased region in 100 %.
+Written text is caught in 96 % of the cells it touches and an erased region in 100 %.
 For comparison, the fragile keyed scheme loses 31.5 % of its blocks at JPEG quality 100 and
 98.9 % at quality 95, so it cannot be checked at all after any lossy save.
 
@@ -64,6 +64,18 @@ back.  The trial embedding and the headroom above bring ``astronaut``, 13 % of w
 are the pure black of space, down to the same zero false alarms as the other photographs.
 :attr:`SemiFragileWatermark.unsettled_blocks` reports any block that still could not be
 settled, and a picture that is mostly flat saturated area remains a poor fit.
+
+What an attacker who does not have the key can still do
+------------------------------------------------------
+The verifier reads 18 of each block's 64 coefficients: the fourteen it authenticates and
+the four that carry the tag.  Someone who knows the scheme but not the key can therefore
+edit a block and then put those eighteen coefficients back, and the tag will still check
+out; measured, only 3 % of the edited cells are reported.  What saves the picture is that
+those eighteen are its low frequencies, so the forgery is pinned near what it was trying
+to change: measured, 24.0 dB from the protected image, where a free splice reaches 12.8 dB.
+The fragile schemes in :mod:`qwm.secure` do not have this opening, because they
+authenticate every bit of every pixel; it is the price of tolerating recompression at all.
+``tests/test_robust.py`` pins the 24 dB so it cannot quietly get worse.
 
 ``bits_per_block`` trades picture quality against the strength of the cell tag, and
 ``delta`` trades picture quality against how hard a JPEG save the mark survives.
@@ -100,8 +112,19 @@ CELL = 2
 #: JPEG's level shift, so the coefficients match what a JPEG encoder sees
 _LEVEL = 128.0
 
-#: low-frequency coefficients whose coarse value is the block's robust feature
-FEATURE_COEFS: tuple[tuple[int, int], ...] = ((0, 0), (0, 1), (1, 0), (1, 1))
+def _zigzag() -> list[tuple[int, int]]:
+    """The 8 x 8 positions in JPEG's zigzag order, lowest frequency first."""
+    return sorted(
+        ((u, v) for u in range(BLOCK) for v in range(BLOCK)),
+        key=lambda p: (p[0] + p[1], p[0] if (p[0] + p[1]) % 2 else p[1]),
+    )
+
+
+#: how many coefficients of each block are authenticated.  More of them means a forger who
+#: edits a block and then restores whatever the verifier reads is held closer to the original
+#: (measured: 21.4 dB of head-room with four, 25.1 dB with fourteen), and it costs almost no
+#: robustness, because these are all low-frequency coefficients that JPEG keeps.
+FEATURE_COUNT = 14
 
 #: mid-frequency coefficients that carry the tag bits, in order.
 #: They run along the low diagonals, where JPEG still keeps enough precision; the order was
@@ -110,6 +133,10 @@ TAG_COEFS: tuple[tuple[int, int], ...] = (
     (0, 3), (1, 2), (2, 1), (3, 0), (4, 0), (3, 1), (2, 2), (1, 3),
     (0, 4), (2, 3), (3, 2), (4, 1),
 )
+
+#: low-frequency coefficients whose coarse value is the block's robust feature.  They are the
+#: lowest coefficients that are not carriers, so a feature and a carrier never collide.
+FEATURE_COEFS: tuple[tuple[int, int], ...] = tuple(c for c in _zigzag() if c not in TAG_COEFS)[:FEATURE_COUNT]
 
 #: bits taken from the quantised DC and from each quantised low AC coefficient
 DC_BITS = 6
@@ -123,6 +150,9 @@ _MAX_SETTLE_ROUNDS = 6
 
 #: pixel range left free in a block that would otherwise clip, so the carrier has room
 _HEADROOM = 4
+
+#: how many JPEG steps a feature's own quantisation step must cover at the design quality
+_FEATURE_MARGIN = 6.0
 
 #: JPEG luminance quantisation table (ITU-T T.81 Annex K), used only to suggest a step
 _JPEG_LUMA = np.array(
@@ -150,6 +180,14 @@ def _dct_matrix() -> np.ndarray:
 _D = _dct_matrix()
 
 
+def _jpeg_table(design_quality: int) -> np.ndarray:
+    q = int(design_quality)
+    if not 1 <= q <= 100:
+        raise ValueError("design_quality must be between 1 and 100")
+    scale = 5000.0 / q if q < 50 else 200.0 - 2.0 * q
+    return np.clip(np.floor((_JPEG_LUMA * scale + 50) / 100), 1, 255)
+
+
 def recommended_delta(design_quality: int = 90, bits_per_block: int = 4, margin: float = 4.0) -> float:
     """A starting ``delta`` for photos that should survive JPEG at ``design_quality``.
 
@@ -162,12 +200,9 @@ def recommended_delta(design_quality: int = 90, bits_per_block: int = 4, margin:
     margin of 3 still let about 1 % of blocks raise a false alarm after an innocent save.
     """
     q = int(design_quality)
-    if not 1 <= q <= 100:
-        raise ValueError("design_quality must be between 1 and 100")
     if not 1 <= int(bits_per_block) <= len(TAG_COEFS):
         raise ValueError(f"bits_per_block must be between 1 and {len(TAG_COEFS)}")
-    scale = 5000.0 / q if q < 50 else 200.0 - 2.0 * q
-    table = np.clip(np.floor((_JPEG_LUMA * scale + 50) / 100), 1, 255)
+    table = _jpeg_table(q)
     worst = max(float(table[r, c]) for r, c in TAG_COEFS[: int(bits_per_block)])
     return float(margin * worst)
 
@@ -264,6 +299,14 @@ class SemiFragileWatermark:
         self.feature_step_ac = float(0.6 * feature_step if feature_step_ac is None else feature_step_ac)
         if self.feature_step_ac <= 0:
             raise ValueError("feature_step_ac must be positive")
+        # A feature high up the zigzag is quantised hard by JPEG, so its own step has to be at
+        # least as coarse as what JPEG will do to it at the design quality; otherwise an
+        # innocent save flips the feature and the cell looks edited.
+        table = _jpeg_table(design_quality)
+        self.feature_steps = tuple(
+            self.feature_step if i == 0 else max(self.feature_step_ac, _FEATURE_MARGIN * float(table[r, c]))
+            for i, (r, c) in enumerate(FEATURE_COEFS)
+        )
         self.coefs = TAG_COEFS[: self.bits_per_block]
         #: tag bits per cell: every block of the cell carries its own share
         self.tag_bits = CELL * CELL * self.bits_per_block
@@ -314,7 +357,7 @@ class SemiFragileWatermark:
         """``(n, 8, 8)`` coefficients -> ``(n, feature_bits)`` message bits for each block."""
         parts = []
         for i, (r, c) in enumerate(FEATURE_COEFS):
-            step = self.feature_step if i == 0 else self.feature_step_ac
+            step = self.feature_steps[i]
             nbits = DC_BITS if i == 0 else AC_BITS
             q = np.mod(np.rint(coeffs[:, r, c] / step).astype(np.int64), 1 << nbits)
             parts.append((q[:, None] >> np.arange(nbits)) & 1)
@@ -333,7 +376,7 @@ class SemiFragileWatermark:
         """
         out = coeffs.copy()
         for i, (r, c) in enumerate(FEATURE_COEFS):
-            step = self.feature_step if i == 0 else self.feature_step_ac
+            step = self.feature_steps[i]
             margin = _FORCE_MARGIN * step
             v = out[:, r, c]
             centre = np.rint(v / step) * step

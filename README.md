@@ -290,9 +290,9 @@ four blocks share it, so eight carriers per block give a 32-bit tag. Six 256 x 2
 
 | carrier bits per block | cell tag | quality | innocent JPEG Q95 | Q90 | Q85 | Q75 | a spliced cell caught |
 |---|---|---|---|---|---|---|---|
-| 2 | `2^-8`  | 41.97 dB | 0.00 % | 0.00 % | 0.13 % | 0.33 % | 100 % |
-| 4 | `2^-16` | 39.80 dB | 0.00 % | 0.00 % | 0.13 % | 0.65 % | 100 % |
-| 8 | `2^-32` | 35.08 dB | 0.07 % | 0.39 % | 0.78 % | 2.15 % | 100 % |
+| 2 | `2^-8`  | 40.57 dB | 0.00 % | 0.00 % | 0.26 % | 0.59 % | 100 % |
+| 4 | `2^-16` | 38.95 dB | 0.00 % | 0.07 % | 0.20 % | 0.85 % | 100 % |
+| 8 | `2^-32` | 34.77 dB | 0.20 % | 0.59 % | 1.24 % | 2.73 % | 100 % |
 
 Written text is caught in 94 % of the cells it touches and an erased region in 100 %.
 
@@ -302,8 +302,11 @@ qwm verify wm.png --mode semifragile --key "my secret" --nonce img-001 --overlay
 qwm robust-study                      # reproduces the table above
 ```
 
-The price of surviving compression is coarser localisation: 16 x 16 cells instead of the
-fragile scheme's 2 x 2 blocks. One limitation is documented and reported: a block of pure
+The price of surviving compression is coarser localisation (16 x 16 cells instead of the
+fragile scheme's 2 x 2 blocks) and one documented opening: the verifier reads 18 of each
+block's 64 coefficients, so an attacker without the key can edit a block and restore those
+18, which only 3 % of cells report. Because those 18 are the low frequencies, such a forgery
+stays 24.0 dB from the protected image where a free splice reaches 12.8 dB. One limitation is documented and reported: a block of pure
 black or pure white cannot hold a coefficient, so it is given headroom first, and anything
 that still cannot be settled is counted in `unsettled_blocks`.
 
