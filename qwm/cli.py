@@ -427,6 +427,17 @@ def _unit_interval(text: str) -> float:
     return value
 
 
+def _nonzero_int(value: str) -> int:
+    """joblib reads 0 as "no workers" and dies inside the pool, so refuse it here."""
+    try:
+        number = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{value!r} is not an integer") from None
+    if number == 0:
+        raise argparse.ArgumentTypeError("--jobs cannot be 0; use 1 for one worker or -1 for every core")
+    return number
+
+
 def _positive_int(text: str) -> int:
     try:
         value = int(text)
@@ -473,27 +484,31 @@ def cmd_openset_benchmark(args) -> int:
             f"{m['method']:32s} {m['auroc_mean']:.3f}+-{m['auroc_std']:.3f} "
             f"{m['tpr_at_fpr_mean']:>8.3f}+-{m['tpr_at_fpr_std']:.3f} {pair:>20s} {m['closed_set_accuracy_mean']:>9.3f}"
         )
-    print("\nagainst the published arm, resampled at the cover fold (not at the family - the families share a model):")
+    print("\nagainst the published arm, paired at the cover fold (not at the family - the families share a model):")
     for comp in s["comparisons_vs_maxprob_v2"]:
         print(
             f"  {comp['a']:32s} {comp['key']:10s} {comp['mean_difference']:+.3f} "
-            f"[{comp['ci_low']:+.3f}, {comp['ci_high']:+.3f}] over {comp['n_folds']} folds "
-            f"({comp['folds_favouring_a']}/{comp['n_folds']} favour it)"
+            f"({comp['folds_favouring_a']}/{comp['n_folds']} folds favour it, "
+            f"exact two-sided p = {comp['exact_two_sided_p']:.4f}) "
+            f"folds {', '.join(f'{d:+.3f}' for d in comp['per_fold_difference'])}"
         )
     print(
-        f"  no p-value is quoted: with {p['n_folds']} paired folds the smallest two-sided signed-rank p is "
-        f"{p['smallest_reachable_two_sided_p']:.4f}"
+        f"  with {p['n_folds']} paired folds the smallest two-sided signed-rank p is "
+        f"{p['smallest_reachable_two_sided_p']:.4f}, so nothing here reaches 0.05 and nothing claims to."
     )
     if s["fusion_vs_its_terms"]:
         print("\nthe fused unknown score against each of its two terms alone, on the same folds:")
         for comp in s["fusion_vs_its_terms"]:
             print(
                 f"  {comp['a']:16s} {comp['key']:10s} {comp['mean_difference']:+.3f} "
-                f"[{comp['ci_low']:+.3f}, {comp['ci_high']:+.3f}] ({comp['folds_favouring_a']}/{comp['n_folds']} favour it over the fusion)"
+                f"({comp['folds_favouring_a']}/{comp['n_folds']} folds favour the term alone, exact two-sided p = {comp['exact_two_sided_p']:.4f})"
             )
     print("\ncover identity carried by the features (eta^2 of within-class variance, lower is better):")
+    floors = s.get("eta_squared_chance_floor", {})
     for name, value in s["eta_squared_by_cover"].items():
-        print(f"  {name:24s} {value:.3f}")
+        floor = floors.get(name)
+        tail = f"   (chance floor {floor:.3f})" if floor is not None else ""
+        print(f"  {name:24s} {value:.3f}{tail}")
     if not out["coverage"].empty:
         cov = out["coverage"]
         full = cov[cov.dropped_direction == "none"].tpr_at_fpr.mean()
@@ -670,7 +685,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--keep", type=_unit_interval, default=0.95, help="share of calibration samples kept accepted")
     s.add_argument("--fpr", type=_unit_interval, default=0.05, help="false-flag rate the matched threshold is held to")
     s.add_argument("--seed", type=int, default=42)
-    s.add_argument("--jobs", type=int, default=-1, help="parallel workers for image generation (1 to disable)")
+    s.add_argument("--jobs", type=_nonzero_int, default=-1, help="parallel workers for image generation (1 to disable, -1 for every core)")
     s.add_argument("--no-ablation", action="store_true", help="skip the per-block feature ablation")
     s.add_argument("--no-coverage", action="store_true", help="skip the leave-one-surrogate-direction-out matrix")
     s.add_argument("--quiet", action="store_true")

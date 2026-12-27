@@ -145,7 +145,15 @@ def pseudo_cover(image: np.ndarray, kind: str = "median_gauss") -> np.ndarray:
 
 
 def _pool(values: np.ndarray, cells: int) -> np.ndarray:
-    """Mean-pool a square array into a ``cells x cells`` grid."""
+    """Mean-pool a square array into a ``cells x cells`` grid.
+
+    Square only: pooling a non-square array by its first axis would silently
+    crop to the top-left square and never look at the rest of the picture.
+    :func:`descriptor_views` resizes to ``size x size`` first, so every caller
+    in the study is square by construction; this is here for direct callers.
+    """
+    if values.ndim != 2 or values.shape[0] != values.shape[1]:
+        raise ValueError(f"expected a square array to pool, got shape {values.shape}")
     side = (values.shape[0] // cells) * cells
     if side < cells:
         raise ValueError(f"an image of {values.shape[0]} px cannot be pooled into {cells} cells")
@@ -174,8 +182,13 @@ def anomaly_grid(image: np.ndarray, cells: int = 8, kind: str = "median_gauss") 
 def _relative_difference(v: np.ndarray, vp: np.ndarray) -> np.ndarray:
     """``(v - vp) / (|v| + |vp| + eps)``, bounded in ``[-1, 1]``.
 
-    Zero in both inputs maps to exactly zero, a sign flip in ``v`` flips the
-    output, and the guard epsilon is too small to set any coordinate's value.
+    Zero in both inputs maps to exactly zero and the guard epsilon is too small
+    to set any coordinate's value.  The property that matters is weaker than
+    "flipping ``v`` flips the output" - which is false whenever ``|v| < |vp|``
+    and the two share a sign, since the denominator is unsigned - and is simply
+    that the *numerator* is signed, so a distortion that moves a coordinate up
+    and one that moves it down cannot land on the same value.  A ratio of
+    magnitudes cannot express that distinction at all.
     """
     return (v - vp) / (np.abs(v) + np.abs(vp) + RELATIVE_EPS)
 
@@ -245,8 +258,10 @@ def _view_indices(cells: int = 8) -> dict[str, tuple[int, ...]]:
 
 
 #: Named column subsets of the conditioned vector, so an ablation selects a view
-#: instead of re-extracting features.  ``"keep_grid"`` is the configuration the
-#: study reports as the conditioned arm.
+#: instead of re-extracting features.  The shipped conditioned arm uses
+#: ``"conditioned"``, the whole 232-d vector; the other views exist so
+#: :func:`qwm.classifier.openset_eval.view_ablation` can price every subset of
+#: it on the same folds.
 CONDITIONED_VIEWS = _view_indices()
 
 

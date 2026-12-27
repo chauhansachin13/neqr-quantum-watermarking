@@ -114,11 +114,15 @@ class MaxProbOpenSetDetector:
         """Probabilities over the nine known classes, renormalised to sum to one.
 
         A row where no known class has any mass at all - possible once a
-        background class exists - has no meaningful nine-way answer, so it is
-        returned as a uniform distribution rather than as zeros that would make
-        ``argmax`` silently say "class 0".  :meth:`maxprob_from_raw` keeps such a
-        row at the maximum unknown-ness, so the score and the name stay
-        consistent: maximally unknown, name arbitrary.
+        background class exists - has no meaningful nine-way answer.  Returning
+        it as zeros would leave ``probs.sum() == 0``, which propagates NaN
+        through any later renormalisation and makes the row's *confidence*
+        meaningless; a uniform row at least keeps the probabilities a
+        probability distribution.  It does **not** stop ``argmax`` naming class
+        0 - ``argmax`` of a uniform row is still index 0 - so the guarantee is
+        only that :meth:`maxprob_from_raw` pins such a row at the maximum
+        unknown-ness.  The score says "unknown"; the nine-way name is arbitrary
+        and should not be read.
         """
         probs = np.asarray(raw, dtype=float)[:, self.known_cols_]
         mass = probs.sum(axis=1, keepdims=True)

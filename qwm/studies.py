@@ -548,9 +548,11 @@ def open_set_study(
         KNOWN,
         build_open_set_data,
         cluster_bootstrap,
+        cover_similarity,
         coverage_matrix,
         default_cover_names,
         eta_squared_by_cover,
+        eta_squared_chance_floor,
         fusion_ablation,
         run_open_set_study,
         view_ablation,
@@ -600,10 +602,18 @@ def open_set_study(
         "conditioned_all_232": cond,
     }
     eta = {name: eta_squared_by_cover(block, y, groups) for name, block in blocks.items()}
+    # The uncorrected eta^2 is biased upward, and at these counts the bias is not
+    # small, so publish what the statistic returns when cover identity is noise.
+    eta_floor = {name: eta_squared_chance_floor(block, y, groups, seed=seed) for name, block in blocks.items()}
     if verbose:
-        print("cover identity (eta^2, share of within-class variance):")
+        print("cover identity (eta^2, share of within-class variance, against its chance floor):")
         for name, value in eta.items():
-            print(f"  {name:24s} {value:.3f}")
+            print(f"  {name:24s} {value:.3f}   (chance floor {eta_floor[name]:.3f})")
+
+    twins = cover_similarity(list(data.cover_names), size)
+    if verbose and twins:
+        print(f"\n  most correlated cover pair: {twins[0]['a']} / {twins[0]['b']}  r = {twins[0]['pearson_r']:+.3f}")
+        print(f"  next                      : {twins[1]['a']} / {twins[1]['b']}  r = {twins[1]['pearson_r']:+.3f}")
 
     views = pd.DataFrame(view_ablation(data, keep=keep, fpr=fpr, seed=seed)) if ablation else pd.DataFrame()
     fusions = pd.DataFrame(fusion_ablation(data, keep=keep, fpr=fpr, seed=seed)) if ablation else pd.DataFrame()
@@ -622,10 +632,12 @@ def open_set_study(
         },
         "counts": data.counts,
         "cover_names": list(data.cover_names),
+        "most_correlated_cover_pairs": twins,
         "splits": study["splits"],
         "methods": _open_set_method_summary(per_fold),
         "comparisons_vs_maxprob_v2": comparisons,
         "eta_squared_by_cover": eta,
+        "eta_squared_chance_floor": eta_floor,
         "per_family_flagged_at_matched_fpr": _open_set_family_summary(per_family),
         "fusion_vs_its_terms": (
             [cluster_bootstrap(fusion_rows, a, "max", key=key) for a in ("background_only", "maxprob_only") for key in ("auroc", "tpr_at_fpr")]
@@ -724,7 +736,12 @@ def _plot_open_set(per_fold: pd.DataFrame, per_family: pd.DataFrame, coverage: p
     axes[0].grid(axis="y", alpha=0.3)
 
     if not per_family.empty:
-        base, best = "maxprob_v2", methods[-1]
+        # Name both arms: picking by list position silently re-points the
+        # published figure whenever METHOD_SPECS gains or reorders an entry,
+        # and it last pointed at the pruned arm the text says was not kept.
+        base, best = "maxprob_v2", "background_conditioned"
+        if best not in methods:
+            best = methods[-1]
         families = sorted(per_family.family.unique())
         y = np.arange(len(families))
         for off, method, color in ((-0.2, base, "#8172b2"), (0.2, best, "#55a868")):

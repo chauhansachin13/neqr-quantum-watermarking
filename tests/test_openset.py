@@ -7,6 +7,8 @@ import subprocess
 import sys
 import textwrap
 import warnings
+from collections import Counter
+from unittest import mock
 
 import numpy as np
 import pytest
@@ -38,16 +40,22 @@ from qwm.classifier.features import (
 from qwm.classifier.openset import BackgroundOpenSetDetector, MaxProbOpenSetDetector, _known_columns
 from qwm.classifier.openset_eval import (
     KNOWN,
+    METHOD_SPECS,
     SURROGATE,
     UNKNOWN,
     OpenSetData,
+    _background_indices,
+    _fit_and_score,
     _reject_non_finite,
     build_open_set_data,
     cluster_bootstrap,
+    cover_similarity,
     coverage_matrix,
     dual_holdout_splits,
     eta_squared_by_cover,
+    exact_signed_rank_p,
     fusion_ablation,
+    method_matrix,
     open_set_metrics,
     run_open_set_study,
     view_ablation,
@@ -65,6 +73,11 @@ from qwm.classifier.surrogates import (
 from qwm.data import load_image
 from qwm.watermark.embedding import embed_image
 
+#: Covers scikit-image ships inside the package, so a test using them needs no
+#: network.  The 16 "standard" covers are fetched from a public mirror on first
+#: use (see ``tests/conftest.py::standard_image``), and a mirror outage must not
+#: turn this project's build red.
+OFFLINE_COVERS = ("camera", "moon", "coins", "astronaut", "coffee", "chelsea", "horse", "clock", "rocket")
 
 # --------------------------------------------------------------------------- #
 # The descriptor
@@ -136,7 +149,7 @@ def test_motion_blur_along_two_axes_really_does_get_opposite_signs():
     index = descriptor_v2_names().index("grad_aniso_hv")
     position = DISTORTION_COORDS.index(index)
     flips = 0
-    for cover_name in ("barbara", "baboon", "camera"):
+    for cover_name in ("camera", "coffee", "astronaut"):
         cover = load_image(cover_name, 128)
         watermarked, _ = embed_image(cover, mode="lsb")
         signed = [float(descriptor_views(motion_blur(watermarked, length=9, angle=a), 128)["conditioned"][52 + position]) for a in (0.0, 90.0)]
@@ -360,7 +373,7 @@ def test_the_bootstrap_resamples_cover_folds_and_says_how_few_there_are():
     assert out["n_folds"] == 5
     assert out["mean_difference"] == pytest.approx(0.10)
     assert out["folds_favouring_a"] == 5
-    assert out["ci_low"] == pytest.approx(0.10) and out["ci_high"] == pytest.approx(0.10)
+    assert out["resampled_low"] == pytest.approx(0.10) and out["resampled_high"] == pytest.approx(0.10)
     assert out["smallest_reachable_two_sided_p"] == pytest.approx(0.0625)
     with pytest.raises(ValueError):
         cluster_bootstrap(rows, "a", "missing")
@@ -681,3 +694,240 @@ def test_a_non_finite_feature_stops_the_study_and_says_which_coordinate():
     data.features["conditioned"][3, 60] = np.nan
     with pytest.raises(RuntimeError, match="non-finite"):
         _reject_non_finite(data, 8)
+
+
+# --------------------------------------------------------------------------- #
+# Mutation guards
+#
+# An adversarial review mutated this module and ran the suite.  Every mutation
+# below survived: the suite was green while the code did the wrong thing.  Each
+# test here is written against one of those mutations and fails when it is
+# applied, so the behaviour the study depends on is pinned rather than assumed.
+# --------------------------------------------------------------------------- #
+def _study_corpus(n_covers=6, size=64, cells=8, seed=5):
+    """A real (small) corpus, so these guards exercise the shipped code paths."""
+    return build_open_set_data(
+        cover_names=OFFLINE_COVERS[:n_covers],
+        size=size,
+        cells=cells,
+        per_class=1,
+        per_surrogate=1,
+        per_unknown=1,
+        seed=seed,
+        n_jobs=1,
+    )
+
+
+def test_the_threshold_is_set_on_the_calibration_covers_and_a_study_that_used_the_test_ones_would_fail():
+    """The defect this whole module exists to fix, pinned where it happens.
+
+    Reading the threshold off the test group is published defect 2.  Nothing
+    checked that ``_fit_and_score`` does not do it: the detector records the
+    covers it calibrated on, so assert against that record, for the study and
+    for both ablations that fit their own detectors.
+    """
+    data = _study_corpus()
+    splits = dual_holdout_splits(data, n_cover_folds=3, seed=1)
+    for split in splits:
+        det = _fit_and_score(data, split, "background_conditioned", keep=0.95, seed=0)[0]
+        assert det.calibration_covers == split.calib_covers
+        assert not set(det.calibration_covers) & set(split.test_covers)
+        assert not set(det.calibration_covers) & set(split.fit_covers)
+
+
+def test_each_arm_really_is_fed_its_own_feature_matrix():
+    """Make every arm share one matrix and the 2x2 ablation compares a method with itself.
+
+    The headline is a difference between arms, so a wiring bug here would report
+    a true gain of zero as whatever noise the seeds produced - with a green suite.
+    """
+    data = _study_corpus()
+    widths = {m: method_matrix(data, m).shape[1] for m in METHOD_SPECS}
+    assert widths["maxprob_v2"] == 162 and widths["background_v2"] == 162
+    assert widths["maxprob_conditioned"] == 232 and widths["background_conditioned"] == 232
+    v2 = method_matrix(data, "maxprob_v2")
+    conditioned = method_matrix(data, "background_conditioned")
+    assert not np.array_equal(v2, conditioned[:, :162])
+    # the two arms must actually score differently on the same fold
+    split = dual_holdout_splits(data, n_cover_folds=3, seed=1)[0]
+    _, known_a, unknown_a, _ = _fit_and_score(data, split, "maxprob_v2", keep=0.95, seed=0)
+    _, known_b, unknown_b, _ = _fit_and_score(data, split, "maxprob_conditioned", keep=0.95, seed=0)
+    a = open_set_metrics(known_a["score"], unknown_a["score"], fpr=0.05)
+    b = open_set_metrics(known_b["score"], unknown_b["score"], fpr=0.05)
+    assert a["auroc"] != b["auroc"], "the two arms scored identically, so they shared a matrix"
+
+
+def test_the_background_class_sees_only_fit_covers_only_its_pool_and_only_the_kept_directions():
+    """Three filters, each of which survived being deleted.
+
+    The fit-cover restriction is defect 1 on the surrogate side; the pool is what
+    the pruning result compares; the direction filter is the whole coverage matrix.
+    """
+    data = _study_corpus()
+    split = dual_holdout_splits(data, n_cover_folds=3, seed=1)[0]
+
+    full = _background_indices(data, split, "full12")
+    assert full.size
+    assert set(data.groups[full]) <= set(split.fit_covers)
+    assert not set(data.groups[full]) & (set(split.calib_covers) | set(split.test_covers))
+    assert set(data.kind[full]) == {SURROGATE}
+    assert len(set(data.family[full])) == 12
+
+    pruned = _background_indices(data, split, "pruned7")
+    assert len(set(data.family[pruned])) == 7
+    assert set(data.family[pruned]) < set(data.family[full])
+    assert pruned.size < full.size
+
+    for direction in sorted(set(SURROGATE_DIRECTION.values())):
+        kept = tuple(d for d in sorted(set(SURROGATE_DIRECTION.values())) if d != direction)
+        subset = _background_indices(data, split, "full12", directions=kept)
+        gone = {f for f in set(data.family[full]) if SURROGATE_DIRECTION[f] == direction}
+        assert gone, direction
+        assert not set(data.family[subset]) & gone
+        assert subset.size < full.size
+
+    assert _background_indices(data, split, None).size == 0
+
+
+def test_the_rejection_answer_means_what_its_keys_say():
+    """``is_unknown`` and ``confidence`` are what a caller acts on, and neither was pinned."""
+    rng = np.random.default_rng(3)
+    X_known = rng.normal(size=(180, 6))
+    y = np.repeat(np.arange(9), 20)
+    X_known += y[:, None] * 2.0
+    X_bg = rng.normal(loc=-9.0, size=(40, 6))
+    det = BackgroundOpenSetDetector(seed=0, keep=0.95)
+    det.fit(X_known, y, X_bg)
+    det.calibrate(X_known)
+    out = det.predict_with_rejection(np.r_[X_known, X_bg])
+
+    assert np.array_equal(out["is_unknown"], out["score"] > out["threshold"])
+    # an obvious outlier is flagged; the training knowns are mostly not
+    assert out["is_unknown"][len(X_known):].mean() > 0.9
+    assert out["is_unknown"][: len(X_known)].mean() < 0.5
+    # confidence is the probability OF the predicted class, not of some other one
+    rows = np.arange(len(out["probs"]))
+    assert np.allclose(out["confidence"], out["probs"][rows, out["pred_index"]])
+    assert np.all(out["confidence"] >= out["probs"].min(axis=1))
+    assert np.allclose(out["probs"].sum(axis=1), 1.0)
+
+
+def test_the_bootstrap_reports_the_sign_count_and_an_exact_p_that_a_constant_cannot_fake():
+    """The old test fed a constant difference, where every implementation agrees.
+
+    Vary the folds, and check the parts that carry the evidence: the exact
+    signed-rank p, the sign counts (ties counted as ties, not as losses) and the
+    range being a convex combination of the per-fold differences.
+    """
+    per_fold = []
+    for fold, (a, b) in enumerate([(0.9, 0.8), (0.7, 0.65), (0.8, 0.82), (0.75, 0.75), (0.95, 0.80)]):
+        per_fold += [
+            {"fold": fold, "method": "a", "auroc": a},
+            {"fold": fold, "method": "b", "auroc": b},
+        ]
+    out = cluster_bootstrap(per_fold, "a", "b", key="auroc", seed=0)
+    assert out["folds_favouring_a"] == 3 and out["folds_favouring_b"] == 1 and out["folds_tied"] == 1
+    assert "ci_low" not in out and "ci_high" not in out  # it is not a confidence interval
+    diffs = np.asarray(out["per_fold_difference"])
+    assert out["resampled_low"] >= diffs.min() and out["resampled_high"] <= diffs.max()
+    # it must actually resample: a mean repeated n_boot times also sits inside
+    # [min, max], so pin that the range has width and that more spread widens it
+    assert out["resampled_high"] > out["resampled_low"]
+    spread = out["resampled_high"] - out["resampled_low"]
+    wider = cluster_bootstrap(
+        [
+            {"fold": f, "method": m, "auroc": v}
+            for f, (a, b) in enumerate([(0.99, 0.5), (0.7, 0.65), (0.8, 0.82), (0.75, 0.75), (0.95, 0.80)])
+            for m, v in (("a", a), ("b", b))
+        ],
+        "a",
+        "b",
+        key="auroc",
+        seed=0,
+    )
+    assert wider["resampled_high"] - wider["resampled_low"] > spread
+    assert out["exact_two_sided_p"] == pytest.approx(exact_signed_rank_p(diffs))
+    assert out["exact_two_sided_p"] > out["smallest_reachable_two_sided_p"]
+
+    # all of one sign: the range cannot contain zero, and the exact p hits the floor
+    one_sided = [
+        {"fold": f, "method": m, "auroc": v}
+        for f, (a, b) in enumerate([(0.9, 0.8), (0.7, 0.6), (0.8, 0.7), (0.75, 0.70), (0.95, 0.80)])
+        for m, v in (("a", a), ("b", b))
+    ]
+    agreed = cluster_bootstrap(one_sided, "a", "b", key="auroc", seed=0)
+    assert agreed["folds_favouring_a"] == 5
+    assert agreed["resampled_low"] > 0  # <- the structural point: it cannot contain zero
+    assert agreed["exact_two_sided_p"] == pytest.approx(0.0625)
+    assert agreed["exact_two_sided_p"] == pytest.approx(agreed["smallest_reachable_two_sided_p"])
+    assert agreed["exact_two_sided_p"] > 0.05  # five folds cannot reach significance
+
+
+def test_the_exact_signed_rank_p_agrees_with_scipy():
+    """The enumeration replaces scipy here, so check it against scipy where scipy exists."""
+    stats = pytest.importorskip("scipy.stats")
+    rng = np.random.default_rng(11)
+    for n in (3, 5, 6, 8):
+        for _ in range(6):
+            d = rng.normal(size=n)
+            mine = exact_signed_rank_p(d)
+            theirs = stats.wilcoxon(d, method="exact").pvalue
+            assert mine == pytest.approx(theirs, abs=1e-12), (n, d, mine, theirs)
+    assert exact_signed_rank_p(np.zeros(5)) == 1.0
+
+
+def test_the_non_finite_report_names_the_row_and_the_column_the_right_way_round():
+    """Transposing the reported row and column left the old test green."""
+    data = _synthetic_data(n_covers=5, per_class=1, per_surrogate=1, per_unknown=1)
+    row, col = 3, 60
+    data.features["conditioned"][row, col] = np.inf
+    with pytest.raises(RuntimeError) as excinfo:
+        _reject_non_finite(data, 8)
+    message = str(excinfo.value)
+    assert conditioned_names(8)[col] in message
+    assert data.family[row] in message and data.kind[row] in message
+    assert data.cover_names[int(data.groups[row])] in message
+
+
+def test_the_calibration_duty_rotates_over_the_covers():
+    """A fixed stride made one cover set the threshold in most folds and a third never.
+
+    Fold-level resampling assumes the folds are exchangeable; they are less so
+    when the same cover supplies the threshold every time.
+    """
+    data = _synthetic_data(n_covers=27, per_class=1, per_surrogate=1, per_unknown=1)
+    splits = dual_holdout_splits(data, n_cover_folds=5, calib_every=4, seed=42)
+    duty = Counter(c for s in splits for c in s.calib_covers)
+    # before the stride was offset by the fold: one cover calibrated in 4 of the 5
+    # folds and 11 of the 27 covers never calibrated at all
+    assert max(duty.values()) <= 3, duty
+    assert len(duty) >= 18, f"only {len(duty)} of 27 covers ever calibrate"
+    for s in splits:
+        assert not set(s.calib_covers) & (set(s.fit_covers) | set(s.test_covers))
+
+
+def test_the_pool_reports_its_most_correlated_cover_pair():
+    """Disjoint cover *indices* say nothing about whether the pictures differ.
+
+    This pool has one near-duplicate pair, and the study has to keep saying so.
+    """
+    pairs = cover_similarity(OFFLINE_COVERS[:8], size=64, top=3)
+    assert len(pairs) == 3
+    assert abs(pairs[0]["pearson_r"]) >= abs(pairs[1]["pearson_r"])
+    assert all(p["a"] != p["b"] for p in pairs)
+
+    twins = cover_similarity(["cameraman", "camera", "moon", "astronaut"], size=64, top=1)
+    assert {twins[0]["a"], twins[0]["b"]} == {"cameraman", "camera"}
+    assert twins[0]["pearson_r"] > 0.4
+
+
+def test_a_corpus_that_is_missing_covers_says_so_instead_of_measuring_fewer():
+    """A clean clone has not fetched the standard set, and a silent 11-cover run
+    would still print a number that looks like the published 27-cover one."""
+    import qwm.classifier.openset_eval as module
+
+    real = module.default_cover_names
+    with mock.patch("qwm.data.available_offline", side_effect=lambda n: n in {"camera", "moon"}):
+        with pytest.warns(RuntimeWarning, match="not on disk yet"):
+            names = real(offline_only=True)
+    assert names == ["camera", "moon"]

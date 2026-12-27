@@ -417,32 +417,46 @@ v3 addresses the major structural, algorithmic, and quantum-simulation gaps left
    which the threshold is taken from the test fold, the unseen-attack images are
    drawn from every cover, and one of five `StratifiedGroupKFold` folds is used.
    Under a protocol where each of five folds splits the 27 covers into three
-   disjoint groups - one fits, a second sets the threshold, a third is scored -
-   the same `descriptors_v2` + max-probability gate measures **AUROC `0.881 +- 0.058`
-   and `0.358 +- 0.186`** of unknown attacks flagged at a matched 5 % false-flag
-   rate, so item 5's `0.930` / `56.6 %` are not comparable with anything below and
-   should be read only against each other.
+   disjoint groups - one fits, a second sets the threshold, a third is scored,
+   with the calibration duty rotating by fold - the same `descriptors_v2` +
+   max-probability gate measures **AUROC `0.877 +- 0.056` and `0.313 +- 0.164`**
+   of unknown attacks flagged at a matched 5 % false-flag rate, so item 5's
+   `0.930` / `56.6 %` are not comparable with anything below and should be read
+   only against each other.
    Replacing the 110 content coordinates of `descriptors_v2` with a signed bounded
    comparison against a pseudo-cover and two 8x8 grids (232-d `conditioned`), and
    adding a tenth "none of these" class trained on 12 surrogate families disjoint
    from both the nine known classes and the eight reserved ones, raises this to
-   **AUROC `0.958 +- 0.041`** and **`0.744 +- 0.245`** flagged - a paired gain of
-   `+0.077` AUROC (95 % CI `+0.060` to `+0.094`) and `+0.387` flagged (`+0.310` to
-   `+0.477`), resampled at the cover fold, with 5 of 5 folds favouring it, while
-   closed-set accuracy on unseen covers goes `0.961 -> 0.973`.
-   No p-value is claimed: within a fold the eight reserved families share a model,
-   a threshold and a known test set, so 5 x 8 is five trials and five paired folds
-   cannot reach below `p = 0.0625`. Three measured results contradict the design
-   this work came from and are reported as such: the conditioned features do *not*
-   transfer their threshold worse than the baseline (`0.102` against `0.103`
-   realised false-flag rate at a nominal `0.05`); pruning the five surrogate
-   families that duplicate a known class does *not* reduce false alarms (`0.104`
-   against `0.102`) and costs `0.015` AUROC; and the 52 kept distortion coordinates
-   are *more* cover-determined (eta^2 `0.666`) than the 110 content coordinates that
-   were dropped (`0.578`), so the gain comes from the grids (`0.291`), not from
-   per-coordinate invariance. Removing the three smoothing surrogates from the
-   background pool drops the flagged share from `0.744` to `0.561`, so part of the
-   gain is transfer from near-duplicates rather than detection of novelty, and at
-   the deployed threshold `35.1 %` of *un-attacked* images from an unseen cover are
-   flagged - which is why PhotoShield keeps the max-probability gate and this work
-   is reported rather than shipped.
+   **AUROC `0.957 +- 0.039`** and **`0.719 +- 0.235`** flagged - a paired gain of
+   `+0.080` AUROC and `+0.406` flagged, with 5 of 5 folds favouring it on both,
+   while closed-set accuracy on unseen covers goes `0.960 -> 0.975`.
+   The `+-` figures are the spread between folds, not confidence intervals, and
+   the "matched 5 %" column takes its threshold from the test knowns - an ROC
+   operating point for comparing arms, not a deployable setting; the deployed
+   pair is `0.648` flagged at a realised `0.084`.
+   **No p below `0.0625` is reachable and none is claimed.** Within a fold the
+   eight reserved families share a model, a threshold and a known test set, so
+   5 x 8 is five trials; the exact two-sided signed-rank p of both headline
+   comparisons is `0.0625`, the floor for five paired folds, which is above
+   `0.05`. An earlier version of this entry quoted a 95 % bootstrap CI; that was
+   an error caught in adversarial review, because a percentile bootstrap of a
+   mean over five values cannot contain zero once they share a sign and has about
+   `0.84` coverage at n = 5, so its exclusion of zero would have claimed the
+   significance the sentence beside it called unreachable.
+   Three measured results contradict the design this work came from and are
+   reported as such: the conditioned features do *not* transfer their threshold
+   worse than the baseline; pruning the five surrogate families that duplicate a
+   known class does *not* reduce false alarms (`0.084` either way) and costs
+   `0.012` AUROC; and the 52 kept distortion coordinates are *more*
+   cover-determined (eta^2 `0.666`) than the 110 content coordinates that were
+   dropped (`0.578`), so the gain comes from the grids (`0.291`, against a
+   measured chance floor of `0.081`), not from per-coordinate invariance.
+   Removing the three smoothing surrogates from the background pool drops the
+   flagged share from `0.719` to `0.504`, so part of the gain is transfer from
+   near-duplicates rather than detection of novelty. Calibration transfers well
+   to four cover groups of five (20 of 25 arm-folds at or below the nominal 5 %,
+   median `0.006`) and fails on one (fold 0, `0.35`-`0.38` for every arm). At the
+   deployed threshold `26.1 %` of *un-attacked* images from an unseen cover are
+   flagged against `8.4 %` averaged over the nine classes - the published gate
+   already flags `10.4 %` - which is why PhotoShield keeps the max-probability
+   gate and this work is reported rather than shipped.

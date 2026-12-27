@@ -17,8 +17,9 @@ The protocol this replaces could not.  Three defects, all confirmed in the code:
 What this module does instead:
 
 **Three disjoint cover groups per fold.**  Covers are split five ways; the
-held-out group is the test group, and every fourth cover of the remainder (in
-sorted order, so it is deterministic) becomes the calibration group.  Knowns
+held-out group is the test group, and every fourth cover of the remainder
+becomes the calibration group, the stride offset by the fold so that the
+calibration duty rotates instead of landing on the same covers every time.  Knowns
 from the fit group train the model, knowns from the calibration group set the
 threshold, knowns from the test group measure the false-flag rate, surrogates
 from the fit group train the background class, and the eight reserved attacks
@@ -29,11 +30,24 @@ of it.
 families within one fold share a model, a threshold and a known test set - only
 the unknown set changes - so they are a *reporting* axis, not forty independent
 trials, and the realised false-flag rate is literally identical across them.
-Pooling them as independent cells would give a confidence interval about
-``sqrt(8)`` too narrow and a p-value that cannot be earned: with five paired
-folds the smallest two-sided signed-rank p is 0.0625, so no threshold below
-that is reachable however large the effect.  :func:`cluster_bootstrap` resamples
-folds, reports the number of folds, and never claims otherwise.
+What pooling them would buy is a p-value that cannot be earned: with five
+paired folds the smallest two-sided signed-rank p is 0.0625, so no threshold
+below that is reachable however large the effect.  (It would not reliably
+narrow the interval - resampling the 40 cells of this study's own data gives an
+interval of the same width for AUROC and a *wider* one for the flagged share,
+because the between-fold variance dominates.  The objection to pooling is that
+it claims independence the design does not have, not that it flatters the
+width.)  :func:`cluster_bootstrap` resamples folds, reports an exact
+signed-rank p, and explains why the range it prints is not a confidence
+interval.
+
+**One oracle number, labelled.**  The ``tpr_at_fpr`` column is read at a
+threshold taken from the *test* knowns - the same operation listed above as the
+old protocol's second defect.  It is kept because it is the standard way to
+compare two score distributions at one operating point, as a point on the ROC
+curve rather than a deployable setting, and it is always published beside
+``flagged_at_tau``, which uses the honestly calibrated threshold.  Any sentence
+quoting the first without the second would be the old defect again.
 
 **Both halves of the operating point.**  A flagged share means nothing without
 the false-flag rate it was bought at, so every row carries the pair, at the
@@ -43,6 +57,7 @@ calibrated threshold *and* at a threshold matched to 5 % on the test knowns.
 from __future__ import annotations
 
 import time
+import warnings
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -138,7 +153,12 @@ class OpenSetData:
         return self.kind == kind
 
     def save(self, path) -> Path:
+        # np.savez_compressed appends .npz when the name lacks it, so returning
+        # the argument unchanged would hand back a path that does not exist and
+        # break the obvious round trip OpenSetData.load(data.save(p)).
         path = Path(path)
+        if path.suffix != ".npz":
+            path = path.with_suffix(path.suffix + ".npz")
         path.parent.mkdir(parents=True, exist_ok=True)
         np.savez_compressed(
             path,
@@ -343,8 +363,53 @@ def default_cover_names(offline_only: bool = True) -> list[str]:
 
     names = list(STANDARD_IMAGES) + list(SKIMAGE_IMAGES)
     if offline_only:
-        names = [n for n in names if available_offline(n)]
+        offline = [n for n in names if available_offline(n)]
+        if len(offline) < len(names):
+            # Say so rather than quietly measuring a smaller pool: on a clean
+            # clone the standard set has not been fetched yet, and a study that
+            # silently ran on a third of the covers would still print a number
+            # that looks like the published one.
+            missing = [n for n in names if n not in set(offline)]
+            warnings.warn(
+                f"{len(missing)} of {len(names)} covers are not on disk yet "
+                f"({', '.join(missing[:4])}{', ...' if len(missing) > 4 else ''}); "
+                "measuring the remaining "
+                f"{len(offline)}. Run `qwm evaluate` once, or pass offline_only=False, "
+                "to fetch them and reproduce the published pool.",
+                RuntimeWarning,
+                stacklevel=2,
+            )
+        names = offline
     return names
+
+
+def cover_similarity(cover_names: list[str], size: int = 256, top: int = 5) -> list[dict]:
+    """The most correlated cover pairs, as a standing check on the disjointness claim.
+
+    Splitting covers into disjoint groups only buys independence if the covers
+    are themselves different pictures.  This pool contains one pair that is not
+    quite: ``cameraman`` (the standard set) and ``camera`` (scikit-image) are two
+    frames of the same photograph - same subject, same tripod, same background,
+    different pose - and they correlate far above every other pair.  They are
+    kept, because dropping one would re-shuffle all five folds and a control that
+    drops an unrelated cover moves the headline by the same amount, so the change
+    would measure re-splitting rather than de-duplication.  What is not
+    acceptable is leaving it undisclosed, so the study reports this table beside
+    the result and the README quotes its top row.
+    """
+    from qwm.data import load_image
+
+    images = {}
+    for name in cover_names:
+        img = load_image(name, size).astype(np.float64).ravel()
+        images[name] = (img - img.mean()) / (img.std() + 1e-12)
+    names = list(images)
+    pairs = []
+    for i, a in enumerate(names):
+        for b in names[i + 1 :]:
+            pairs.append({"a": a, "b": b, "pearson_r": float(np.mean(images[a] * images[b]))})
+    pairs.sort(key=lambda d: -abs(d["pearson_r"]))
+    return pairs[:top]
 
 
 # --------------------------------------------------------------------------- #
@@ -389,7 +454,13 @@ def dual_holdout_splits(
     for fold, test in enumerate(chunks):
         test_covers = tuple(sorted(int(c) for c in test))
         rest = sorted(int(c) for c in covers if int(c) not in set(test_covers))
-        calib_covers = tuple(rest[::calib_every])
+        # Offset the stride by the fold, so the calibration duty rotates.  Taking
+        # ``rest[::calib_every]`` instead would select by position in a fixed
+        # ordering: one cover would set the threshold in four folds out of five
+        # and never train a model, while a third of the pool never calibrated at
+        # all - which is not the exchangeability the fold-level resampling in
+        # :func:`cluster_bootstrap` assumes.
+        calib_covers = tuple(rest[fold % calib_every :: calib_every])
         fit_covers = tuple(c for c in rest if c not in set(calib_covers))
         if not fit_covers or not calib_covers:
             raise RuntimeError(f"fold {fold} has an empty fit or calibration group; use more covers")
@@ -496,12 +567,79 @@ def eta_squared_by_cover(X: np.ndarray, y: np.ndarray, groups: np.ndarray) -> fl
     return float(np.mean([r.mean() for r in ratios]))
 
 
-def cluster_bootstrap(per_fold: list[dict], a: str, b: str, key: str = "auroc", n_boot: int = 10000, seed: int = 0) -> dict:
-    """Paired difference ``a - b`` with a confidence interval resampled at the fold.
+def eta_squared_chance_floor(X: np.ndarray, y: np.ndarray, groups: np.ndarray, n_permutations: int = 20, seed: int = 0) -> float:
+    """What :func:`eta_squared_by_cover` returns when cover identity means nothing.
 
-    The fold is the unit of independence, so this is the only resampling that
-    gives an honest interval.  With five folds the interval is wide; that is the
-    truth about a study on this many covers, not a defect of the method.
+    The uncorrected eta-squared is biased upward: with ``k`` covers and ``n``
+    samples a share of the variance falls between groups by chance alone, and at
+    this study's counts that floor is far from zero.  Shuffling the cover labels
+    within each class destroys any real cover effect while keeping the group
+    sizes, so the result is the floor the published figures should be read
+    against.  Reported beside them rather than subtracted from them, because the
+    comparison between blocks - which is the actual claim - is unaffected either
+    way.
+    """
+    rng = np.random.default_rng(seed)
+    y = np.asarray(y)
+    draws = []
+    for _ in range(n_permutations):
+        shuffled = np.asarray(groups).copy()
+        for cls in np.unique(y):
+            m = y == cls
+            shuffled[m] = rng.permutation(shuffled[m])
+        draws.append(eta_squared_by_cover(X, y, shuffled))
+    return float(np.mean(draws))
+
+
+def exact_signed_rank_p(diff: np.ndarray) -> float:
+    """Exact two-sided Wilcoxon signed-rank p, by enumerating all ``2**n`` sign patterns.
+
+    No normal approximation and no scipy: with five folds there are 32 patterns,
+    so the exact null distribution is cheaper to enumerate than to approximate.
+    Zero differences are dropped, which is the standard Wilcoxon treatment and
+    also the conservative one here.  With ``n`` non-zero differences all of one
+    sign the answer is ``2**(1-n)`` - ``0.0625`` at ``n = 5`` - which is the
+    floor :func:`cluster_bootstrap` reports as ``smallest_reachable_two_sided_p``.
+    """
+    d = np.asarray([x for x in np.asarray(diff, dtype=float) if x != 0.0])
+    n = len(d)
+    if n == 0:
+        return 1.0
+    magnitude = np.abs(d)
+    order = np.argsort(magnitude, kind="stable")
+    ranks = np.empty(n, dtype=float)
+    ranks[order] = np.arange(1, n + 1, dtype=float)
+    # average ranks over ties, so a tie cannot inflate the statistic
+    for value in np.unique(magnitude):
+        tied = magnitude == value
+        ranks[tied] = ranks[tied].mean()
+    observed = ranks[d > 0].sum()
+    signs = ((np.arange(2**n)[:, None] >> np.arange(n)) & 1).astype(float)
+    null = signs @ ranks
+    centre = ranks.sum() / 2.0
+    return float(np.mean(np.abs(null - centre) >= abs(observed - centre) - 1e-12))
+
+
+def cluster_bootstrap(per_fold: list[dict], a: str, b: str, key: str = "auroc", n_boot: int = 10000, seed: int = 0) -> dict:
+    """Paired difference ``a - b`` over folds, with the evidence that five folds can carry.
+
+    The fold is the unit of independence: inside one fold the reserved families
+    share a model, a threshold and a known test set, so eight families is one
+    trial, not eight.
+
+    **The resampled range is not a 95 % confidence interval, and is deliberately
+    not named one.**  A percentile bootstrap of a mean over five values is a
+    convex combination of those five values, so it cannot contain zero once all
+    five differences share a sign - whatever their size.  Its realised coverage
+    at ``n = 5`` is about ``0.84``, not ``0.95``, so reading its exclusion of
+    zero as a rejection at ``alpha = 0.05`` would claim exactly the significance
+    that ``smallest_reachable_two_sided_p`` says five folds cannot reach.  It is
+    reported because its *width* is a usable summary of the spread between
+    folds, and for no other purpose.
+
+    The evidence to quote instead is in the same dict and is complete:
+    ``per_fold_difference`` (all five numbers), the sign counts, and
+    ``exact_two_sided_p``, which is exact rather than approximate.
     """
     by_fold_a = {r["fold"]: r[key] for r in per_fold if r["method"] == a}
     by_fold_b = {r["fold"]: r[key] for r in per_fold if r["method"] == b}
@@ -518,9 +656,12 @@ def cluster_bootstrap(per_fold: list[dict], a: str, b: str, key: str = "auroc", 
         "n_folds": int(len(folds)),
         "mean_difference": float(diff.mean()),
         "per_fold_difference": [float(d) for d in diff],
-        "ci_low": float(np.quantile(draws, 0.025)),
-        "ci_high": float(np.quantile(draws, 0.975)),
+        "resampled_low": float(np.quantile(draws, 0.025)),
+        "resampled_high": float(np.quantile(draws, 0.975)),
         "folds_favouring_a": int((diff > 0).sum()),
+        "folds_favouring_b": int((diff < 0).sum()),
+        "folds_tied": int((diff == 0).sum()),
+        "exact_two_sided_p": exact_signed_rank_p(diff),
         "smallest_reachable_two_sided_p": float(2.0 ** (1 - len(diff))),
     }
 
