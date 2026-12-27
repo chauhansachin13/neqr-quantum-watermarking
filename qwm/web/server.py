@@ -369,7 +369,6 @@ class DemoApp:
 
     def attack(self, req: dict) -> dict:
         from qwm.attacks import apply_attack
-        from qwm.data import load_image
         from qwm.metrics.image import quality_report
         from qwm.tamper import PRETTY, apply_manipulation
 
@@ -387,13 +386,10 @@ class DemoApp:
         elif kind == "local":
             name = req["name"]
             donor = None
-            for candidate in (("baboon", "camera"), ("moon", "coins")):
-                pick = candidate[0] if s["source"] != candidate[0] else candidate[1]
-                try:
-                    donor = load_image(pick, SIZE)
+            for first, alt in (("baboon", "camera"), ("moon", "coins")):
+                donor = _load_or_none(first if s["source"] != first else alt)
+                if donor is not None:
                     break
-                except Exception:  # not downloaded, no network, or scikit-image is absent
-                    continue
             if donor is None:
                 # The in-browser build has neither a download nor scikit-image, and a
                 # splice needs *some* second picture: synthesise one from numpy alone,
@@ -869,6 +865,21 @@ def make_handler(app: DemoApp):
             return self._api("POST", req)
 
     return Handler
+
+
+
+def _load_or_none(name: str) -> np.ndarray | None:
+    """The cover if it can be had, else ``None``.
+
+    A splice needs a second picture, and the in-browser build has neither a
+    download nor scikit-image, so every source may legitimately be missing.
+    """
+    from qwm.data import load_image
+
+    try:
+        return load_image(name, SIZE)
+    except Exception:
+        return None
 
 
 def make_server(host: str = "127.0.0.1", port: int = 8765, prepare_classifier: bool = True) -> tuple[ThreadingHTTPServer, DemoApp]:
