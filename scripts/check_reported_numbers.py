@@ -150,17 +150,23 @@ def main() -> int:
         ("README.md", f"`{fold('background_conditioned', 'flagged_at_tau', 'first'):.3f} @ {fold('background_conditioned', 'realised_fpr_at_tau', 'first'):.3f}`"),
         ("README.md", f"realises a `{fold('maxprob_v2', 'realised_fpr_at_tau', 'first'):.3f}` false-flag rate against the new arm's `{fold('background_conditioned', 'realised_fpr_at_tau', 'first'):.3f}`"),
         # item 5's arms, which no command produced until this item measured them
-        ("README.md", f"| `{b['open_set_v2']['unseen_rejected'] * 100:.1f} %` |"),
-        ("README.md", f"| `{dj('descriptors_v2', 'unseen_rejected', 'mean') * 100:.1f} % ± {dj('descriptors_v2', 'unseen_rejected', 'std') * 100:.1f}` |"),
-        ("docs/IMPROVEMENTS.md", f"`{b['open_set_v2']['auroc']:.3f}` | `{b['open_set_v2']['unseen_rejected'] * 100:.1f} %`"),
-        ("docs/IMPROVEMENTS.md", f"`{dj('descriptors_v2', 'auroc', 'mean'):.3f} ± {dj('descriptors_v2', 'auroc', 'std'):.3f}` | `{dj('descriptors_v2', 'unseen_rejected', 'mean') * 100:.1f} % ± {dj('descriptors_v2', 'unseen_rejected', 'std') * 100:.1f}`"),
-        ("docs/IMPROVEMENTS.md", f"`{dj('descriptors', 'auroc', 'mean'):.3f} ± {dj('descriptors', 'auroc', 'std'):.3f}` | `{dj('descriptors', 'unseen_rejected', 'mean') * 100:.1f} % ± {dj('descriptors', 'unseen_rejected', 'std') * 100:.1f}`"),
+        ("README.md", f"| random split, all 20 covers in training | `{b['open_set_v2']['unseen_rejected'] * 100:.1f} %` |"),
+        ("README.md", f"| held-out cover group, mean of all 5 folds | `{dj('descriptors_v2', 'unseen_rejected', 'mean') * 100:.1f} % ± {dj('descriptors_v2', 'unseen_rejected', 'std') * 100:.1f}` |"),
+        ("README.md", f"(`maxprob_v2` below) | `{m['maxprob_v2']['tpr_at_fpr_mean'] * 100:.1f} % ± {m['maxprob_v2']['tpr_at_fpr_std'] * 100:.1f}` |"),
+        # Label-bound, like row() above: a bare group of cells ties no metric to
+        # the arm it is attributed to, so swapping two rows' metrics passed.
+        ("docs/IMPROVEMENTS.md", f"| 162-d `descriptors_v2` | random | `{b['open_set_v2']['auroc']:.3f}` | `{b['open_set_v2']['unseen_rejected'] * 100:.1f} %`"),
+        ("docs/IMPROVEMENTS.md", f"| 162-d `descriptors_v2` | cover-disjoint, mean of 5 folds | `{dj('descriptors_v2', 'auroc', 'mean'):.3f} ± {dj('descriptors_v2', 'auroc', 'std'):.3f}` | `{dj('descriptors_v2', 'unseen_rejected', 'mean') * 100:.1f} % ± {dj('descriptors_v2', 'unseen_rejected', 'std') * 100:.1f}`"),
+        ("docs/IMPROVEMENTS.md", f"| 137-d `descriptors` | cover-disjoint, mean of 5 folds | `{dj('descriptors', 'auroc', 'mean'):.3f} ± {dj('descriptors', 'auroc', 'std'):.3f}` | `{dj('descriptors', 'unseen_rejected', 'mean') * 100:.1f} % ± {dj('descriptors', 'unseen_rejected', 'std') * 100:.1f}`"),
         ("CHANGELOG.md", f"`{dj('descriptors_v2', 'auroc', 'mean'):.3f} ± {dj('descriptors_v2', 'auroc', 'std'):.3f}`"),
         # the open-set gate the assistant quotes to users
 
         ("qwm/assistant.py", f"`{b['open_set']['unseen_rejected'] * 100:.1f}%` at `{b['open_set']['auroc']:.3f}` AUROC on a random split"),
         ("qwm/assistant.py", f"**`{m['background_conditioned']['tpr_at_fpr_mean'] * 100:.1f}%`** of unseen manipulations at **`{m['background_conditioned']['auroc_mean']:.3f}` AUROC**"),
         ("qwm/assistant.py", f"against `{m['maxprob_v2']['tpr_at_fpr_mean'] * 100:.1f}%` and `{m['maxprob_v2']['auroc_mean']:.3f}`"),
+        # the oracle column never ships alone: pin the calibrated pair with it,
+        # or the check enforces exactly the wording the repo's own rule forbids
+        ("qwm/assistant.py", f"flag `{m['background_conditioned']['flagged_at_tau_mean'] * 100:.1f}%` at a realised `{m['background_conditioned']['realised_fpr_at_tau_mean'] * 100:.1f}%` false-flag rate and `{m['maxprob_v2']['flagged_at_tau_mean'] * 100:.1f}%` at `{m['maxprob_v2']['realised_fpr_at_tau_mean'] * 100:.1f}%`"),
         ("qwm/assistant.py", f"`{dj('descriptors_v2', 'unseen_rejected', 'mean') * 100:.1f}% ± {dj('descriptors_v2', 'unseen_rejected', 'std') * 100:.1f}` at `{dj('descriptors_v2', 'auroc', 'mean'):.3f}`"),
     ]
 
@@ -214,7 +220,7 @@ def main() -> int:
             inverting == [0],
             f"inverting folds are {inverting}",
             "README.md",
-            "that fold is the *only* one of the",
+            "the *only* one of the\nfive where the 162-d vector flags fewer unknowns",
         ),
         (
             "the three families clearing zero on every cover are gaussian_blur, rescale, motion_blur",
@@ -222,7 +228,7 @@ def main() -> int:
             == sorted(["gaussian_blur", "rescale", "motion_blur"]),
             f"measured {s['surrogate_closeness_vs_detection']['families_above_zero_on_every_cover']}",
             "README.md",
-            "**every one of the 27 covers**",
+            "land closer to the attack than\n  doing nothing does, and they do it on **every one of the 27 covers**",
         ),
     ]
     for claim, data_ok, measured, doc, text in structural:

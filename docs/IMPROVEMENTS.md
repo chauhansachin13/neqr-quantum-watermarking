@@ -483,13 +483,14 @@ v3 addresses the major structural, algorithmic, and quantum-simulation gaps left
    `surrogate_overlap()` compares pictures rather than names, over the same
    parameter ranges the corpus draws from, and finds exactly three of the eight
    reserved families closer to a surrogate than to doing nothing on every one of
-   the 27 covers: `gaussian_blur` by `box_blur` (`+13.19 dB` mean, `+9.98` worst
-   cover), `rescale` by `box_blur` (`+10.87`, `+6.31`) and `motion_blur` by
-   `box_blur` (`+6.74`, `+5.15`). The other five sit at or barely above zero and
-   none clears it on every cover; the split is exact, those three being precisely
-   the three best detected and the other five precisely the five least. Those three
+   the 27 covers: `gaussian_blur` by `box_blur` (`+9.69 dB` mean, `+7.12` worst
+   cover), `rescale` by `box_blur` (`+8.02`, `+4.93`) and `motion_blur` by
+   `box_blur` (`+5.43`, `+3.69`). The other five sit at or below zero; the split
+   is exact, those three being precisely the three best detected and the other
+   five precisely the five least. Those three
    are the three best detected, the rank correlation across the eight families is
-   `0.76`, and removing the three smoothing surrogates drops the flagged share
+   `0.76` on the mean margin and `0.69` on the worst cover, and removing the
+   three smoothing surrogates drops the flagged share
    `0.740 -> 0.536`. The detector largely recognises distortions it has seen
    something like. (The first version of this metric subtracted a mean over covers
    from a max over covers, which gives a do-nothing transform about `+6 dB` on this

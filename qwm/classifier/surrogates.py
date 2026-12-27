@@ -289,24 +289,41 @@ def surrogate_overlap(
     nine of the twelve surrogates ignore it, so every draw was byte-identical
     and ``draws`` did nothing.
 
-    ``margin_db`` is computed **per cover and then averaged**: for each cover it
-    is the best PSNR between a surrogate output and a reserved output, minus the
-    best PSNR between that same cover and its own reserved outputs.  Doing the
-    subtraction inside the cover matters.  An earlier version took the best over
-    covers and subtracted the *mean* over covers, which hands a transform that
-    does nothing a margin of about ``+6 dB`` on this pool purely because the best
-    cover beats the average one - a floor that grows with the cover count and
-    says nothing about similarity.  With the subtraction inside the cover, a
-    surrogate that reproduces the cover exactly scores ``0.00``.
+    ``margin_db`` is computed **per cover and then averaged**.  Within one cover
+    it is the mean PSNR over every (surrogate draw, reserved draw) pair, minus
+    the mean PSNR between that same cover and its own reserved outputs.  Both
+    terms are means over their own draws, and that symmetry is the whole point.
 
-    A pair whose ``margin_db`` is positive is one where the surrogate lands
-    closer to the reserved attack than doing nothing does, so the background
-    class has seen something like it.  ``margin_db_worst_cover`` is the same
-    quantity on the least favourable cover, because a mean over a handful of
-    covers can be carried by one of them.  All three reported figures are means
-    over the same covers, so they stay coherent with each other: mixing a max
-    over covers with a mean over covers is what put the floor there to begin
-    with.  Published with the study rather than asserted away.
+    **This metric carried a sampling asymmetry three times, each fix
+    reproducing it one level down.**  Every version's figures are withdrawn:
+
+    1. A max over covers minus a *mean* over covers.  That hands a transform
+       which does nothing about ``+6 dB`` on this pool purely because the best
+       cover beats the average one, and the floor grows with the cover count.
+    2. Subtraction moved inside the cover, but the surrogate side became a max
+       over ``draws ** 2`` surrogate/reserved pairs against a baseline that was
+       a max over ``draws``.
+    3. The pairing removed that, leaving a max over ``draws`` surrogate draws
+       against a baseline with **no pool at all** - the same ``draws``-to-one
+       ratio as the version it replaced.  Margins still climbed with ``draws``:
+       on a blur fixture the best margin ran ``+5.72 dB`` at one draw to
+       ``+47.22`` at eight under version 2 and ``+23.34`` under version 3.
+
+    The lesson, which took three rounds: **a "best over N tries" means nothing
+    against a baseline given no tries**, and doing nothing admits none.  So this
+    credits the attacker with no parameter search and reports what a surrogate
+    family typically achieves; ``draws`` now only sharpens the estimate.  A
+    surrogate that reproduces the cover exactly still scores ``0.00``, but note
+    that the identity case cannot detect any of the three defects above - its
+    draws are byte-identical, so every max over them collapses.  The test that
+    does detect them uses a surrogate whose draws genuinely vary.
+
+    A pair whose ``margin_db`` is positive is one where the surrogate family
+    typically lands closer to the reserved attack than doing nothing does, so
+    the background class has seen something like it.  ``margin_db_worst_cover``
+    is the same quantity on the least favourable cover, because a mean over a
+    handful of covers can be carried by one of them.  All three reported figures
+    are means over the same covers.
     """
     from qwm.attacks import UNSEEN_ATTACKS, apply_unseen_attack, random_unseen_params
     from qwm.data import load_image
@@ -328,9 +345,11 @@ def surrogate_overlap(
                 for _ in range(draws)
             ]
             reserved[name] = outs
-            # the mean over draws, not the max: the surrogate side below is a max
-            # over the surrogate draws for *each* reserved image, so a max here
-            # too would compare a max over draws with a max over draws x draws
+            # A mean over the draws, matching the surrogate side below, which is
+            # also a mean.  There is nothing to maximise over here: the cover is
+            # one fixed image.  So any max on the surrogate side would be a
+            # best-of-``draws`` set against a best-of-one, and that is the whole
+            # defect this metric has now had three times.
             clean_ref[name].append(float(np.mean([psnr(cover, o) for o in outs])))
         for sname in SURROGATE_FAMILIES:
             souts = [
@@ -338,16 +357,26 @@ def surrogate_overlap(
                 for _ in range(draws)
             ]
             for rname, routs in reserved.items():
-                # Pair each reserved draw with the best surrogate draw for *that*
-                # image, then average.  Taking one max over every (surrogate,
-                # reserved) pair instead would be a max over ``draws ** 2``
-                # samples set against a baseline that is a max over ``draws``,
-                # and that asymmetry grows with ``draws`` - a second floor of
-                # the same kind as the max-vs-mean one this metric already had.
-                # Paired this way an identity surrogate still scores exactly
-                # 0.00 whatever ``draws`` is, because each of its draws equals
-                # the cover and so matches the baseline term exactly.
-                top_psnr = float(np.mean([max(psnr(s, r) for s in souts) for r in routs]))
+                # A plain mean over every (surrogate draw, reserved draw) pair -
+                # no max anywhere, because the baseline above has no max either.
+                #
+                # This metric carried a sampling asymmetry three times running,
+                # each fix reproducing it one level down.  First a max over
+                # covers minus a mean over covers.  Then, when the subtraction
+                # moved inside the cover, a max over ``draws ** 2`` surrogate/
+                # reserved pairs minus a max over ``draws``.  Then, when the
+                # pairing removed that, a max over ``draws`` surrogate draws
+                # minus a baseline with no pool at all - the SAME ``draws``-to-one
+                # ratio as the version it replaced, so margins still climbed with
+                # ``draws`` (gaussian_blur's worst-cover margin ran +0.56 dB at
+                # one draw to +10.19 at twelve).
+                #
+                # The lesson that took three rounds: a "best over N tries" is
+                # only meaningful against a baseline given the same N tries, and
+                # doing nothing admits no tries.  So this credits the attacker
+                # with no parameter search and reports what a surrogate family
+                # typically achieves.  ``draws`` now only sharpens the estimate.
+                top_psnr = float(np.mean([[psnr(s, r) for s in souts] for r in routs]))
                 key = (sname, rname)
                 # the subtraction happens inside this cover, never across covers
                 margins.setdefault(key, []).append(top_psnr - clean_ref[rname][-1])

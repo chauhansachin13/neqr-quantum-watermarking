@@ -528,10 +528,20 @@ metric (`flagged_at_tau`, `49.1 %` at a realised `11.0 %` rather than a nominal
 `5 %`). **And the first two rows build their unknown images from every cover**:
 in fold 0, `644` of the `800` unknowns come from covers that fold trained on.
 Only the third row draws its unknowns solely from the covers being held out.
-So the step from `88.4 %` to `51.1 %` measures what holding covers out of
-*training* costs, and the step to `42.4 %` adds holding them out of the unknown
-pool as well. The spread is as wide as the gap, which is the point of quoting
-it.
+
+**Read the table as three protocols, not as a decomposition.** Rows 1 and 2
+come from `qwm classifier-benchmark`; row 3 from `qwm openset-benchmark`, and
+at least five things change between rows 2 and 3 at once — the cover pool
+(`20 → 27`, and the seven added covers include the three most disruptive in this
+project's own leave-one-cover-out control), the known images (`4,500 → 2,916`),
+the share of covers each fold trains on, the number of disjoint groups per fold
+(`2 → 3`), and the unknown pool (`800` from every cover `→ 240–288` from that
+fold's test covers only). So the `51.1 % → 42.4 %` step cannot be attributed to
+the unknown-pool restriction alone, and an earlier version of this paragraph did
+exactly that while `docs/IMPROVEMENTS.md` ruled the same delta "not a
+like-for-like delta" ten lines away. What the table does show is that the
+`88.4 %` of a random split does not survive any of the stricter protocols. The
+spread is as wide as the gap, which is the point of quoting it.
 
 **The middle row is a mean over five folds, and quoting one fold would have
 inverted the comparison.** `benchmark_splits` returns `next(sgkf.split(...))` —
@@ -549,10 +559,10 @@ contiguous quarter of the remainder rotated by the fold, so 21 of the 27 covers
 take a turn at setting the threshold and none does it more than twice — under
 the obvious fixed stride, one cover set it in four folds of five and eleven
 covers never did. Five folds, so every number has a spread. `6,156` images
-(`2,916` known, `1,944` surrogate, `1,296` reserved-unknown), `105 s` end to end
-on a 10-core laptop — about twice what it was before the leave-one-cover-out
-sweep replaced a two-cover control and the overlap metric went from 3 draws to
-6.
+(`2,916` known, `1,944` surrogate, `1,296` reserved-unknown), `106 s` end to end
+on a 10-core laptop — about twice the `54 s` it took before the
+leave-one-cover-out sweep replaced a two-cover control and the overlap metric
+went from 3 draws to 6.
 
 Two changes are then measured separately, on identical folds. **Cover-conditioned
 features** drop the 110 coordinates of the 162-d vector that describe the
@@ -598,35 +608,48 @@ matters for deployment — flagged share at the calibrated threshold `+0.193`.
   closest to reproducing it, sweeping the same parameter ranges the corpus
   itself draws from. Exactly three of the eight land closer to the attack than
   doing nothing does, and they do it on **every one of the 27 covers**:
-  `gaussian_blur` by `box_blur` (`+13.19 dB` on average, `+9.98` on its worst
-  cover), `rescale` by `box_blur` (`+10.87`, worst `+6.31`) and `motion_blur` by
-  `box_blur` (`+6.74`, worst `+5.15`). The other five sit at or barely above zero
-  and none of them clears it on every cover (`brightness` `+0.14` but `−0.57` on
-  its worst, `gamma_correction` `−0.00`, `contrast_stretch` `−0.00`,
-  `speckle_noise` `−0.01`, `sharpen` `−0.02`).
+  `gaussian_blur` by `box_blur` (`+9.69 dB` on average, `+7.12` on its worst
+  cover), `rescale` by `box_blur` (`+8.02`, worst `+4.93`) and `motion_blur` by
+  `box_blur` (`+5.43`, worst `+3.69`). The other five sit at or below zero
+  (`brightness` `−0.01`, `gamma_correction` `−0.05`, `speckle_noise` `−0.06`,
+  `sharpen` `−0.24`, `contrast_stretch` `−1.54`).
   **The split is exact.** The three families a surrogate reproduces on every
   cover are precisely the three best detected (`0.922`, `0.938`, `0.939`), and
   the five it does not are precisely the five least detected (`0.411` to
   `0.858`) — two sets with no overlap in between. The rank correlation across
-  the eight is `0.70` on the mean margin and `0.71` on the worst cover. Dropping
+  the eight is `0.76` on the mean margin and `0.69` on the worst cover. Dropping
   the three smoothing surrogates takes the flagged share from `0.740` to
   `0.536`. **So this detector largely recognises distortions it has
   seen something like, and the headline should not be read as evidence about a
   genuinely new kind of attack** — a learned inpainting or a diffusion re-render
   would likely be missed.
-  *This metric has been wrong twice, and both versions' numbers are withdrawn.
-  The first took the best PSNR over covers and subtracted the **mean** over
-  covers, handing a transform that does nothing about `+6 dB` purely because the
-  best cover beats the average one. The second fixed that but kept a subtler
-  version of the same mistake: the surrogate side was a max over `draws × draws`
-  surrogate-reserved pairs while the baseline was a max over `draws`, so margins
-  climbed with `draws` on their own. Both are sampling asymmetries dressed as
-  similarity. The subtraction now happens inside each cover **and** pairs each
-  reserved draw with its own best surrogate, so an identity transform scores
-  exactly `0.00` at every `draws` — a property the suite now asserts at
-  `draws` ∈ {1, 2, 3, 6} rather than at one value. Fixing it did not weaken the
-  finding: the margins separate more cleanly than before, and the
-  surrogate/detection split came out exact.*
+  *This metric was wrong three times, and all three versions' numbers are
+  withdrawn. Each fix reproduced the same defect one level down:*
+
+  1. *A max PSNR over covers minus the **mean** over covers — which hands a
+     transform that does nothing about `+6 dB`, purely because the best cover
+     beats the average one.*
+  2. *Subtraction moved inside the cover, but the surrogate side became a max
+     over `draws × draws` surrogate-reserved pairs against a baseline that was a
+     max over `draws`.*
+  3. *The pairing removed that, leaving a max over `draws` surrogate draws
+     against a baseline with **no pool at all** — the same `draws`-to-one ratio
+     as the version it replaced. Margins still climbed with `draws`: on a blur
+     fixture the best margin ran `+5.72 dB` at one draw to `+23.34` at eight.*
+
+  *The lesson, which took three rounds to learn: **a "best over N tries" means
+  nothing measured against a baseline given no tries**, and doing nothing admits
+  none. Both sides are now plain means over their own draws, so the attacker is
+  credited with no parameter search and `draws` only sharpens the estimate. The
+  guard that matters is not the identity case — an identity surrogate's draws
+  are byte-identical, so every max over them collapses, and that test passed on
+  all three broken versions — but a surrogate whose draws genuinely vary.*
+
+  *Removing the search advantage **lowered every margin**, as it must:
+  `+13.19/+10.87/+6.74` became `+9.69/+8.02/+5.43`. The finding itself survived
+  unchanged — the same three families, the same closest surrogate, the same
+  exact partition — and the rank correlation with detection rose from `0.70` to
+  `0.76`.*
 * **Both halves of the operating point are published**, because a flagged share
   means nothing without the false-flag rate it was bought at. Transfer to test
   covers is good in four folds of five — 16 of the 25 arm-folds come in at or
@@ -702,9 +725,12 @@ matters for deployment — flagged share at the calibrated threshold `+0.193`.
   by `0.0042` against a median `0.0016`, with 18 of the 25 ordinary covers
   shifting it less; the matched flagged share by `0.0383` against `0.0378`
   (13 of 25 less); the deployed flagged share by `0.0347` against `0.0322`
-  (13 of 25 less). It is never the worst, though: the most disruptive ordinary
-  cover shifts those three by `0.0119`, `0.1428` and `0.0818`, two to four times
-  what the twin does. The *other* half of the pair, `cameraman`, is quiet by
+  (13 of 25 less). It is never the worst, though: the largest shift any ordinary
+  cover produces is `0.0119`, `0.1428` and `0.0818` on the three metrics, two to
+  four times what the twin does. Those are three *different* covers
+  (`immunohistochemistry`, `clock` and `chelsea`) - no single ordinary cover
+  moves all three by that much, and an earlier version of this sentence read as
+  though one did. The *other* half of the pair, `cameraman`, is quiet by
   comparison (`0.0027`, `0.0089`, `0.0061`), so the pair is not symmetric and
   neither half stands in for the other — both are excluded from the "ordinary"
   set above, which is why it holds 25 covers and not 26. An earlier version
@@ -918,7 +944,7 @@ docs/                  IMPROVEMENTS.md (v2/v3), algorithm.md (v1), images/
 scripts/               reproduce_all.sh, worked_example.py, train_classifier.py,
                        build_site.py and browser_check.mjs (build and test the live demo)
 run_photoshield.*      start files for Windows (.bat), macOS (.command) and Linux (.sh)
-tests/                 pytest suite (374 tests)
+tests/                 pytest suite (375 tests)
 results/               generated tables and figures
 ```
 

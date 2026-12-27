@@ -1058,8 +1058,15 @@ def test_the_background_class_is_actually_down_weighted():
     assert np.array_equal(seen_X[: len(X_known)], X_known), "the known rows were reordered or altered before fitting"
     assert np.array_equal(seen_X[len(X_known) :], X_bg), "the background rows were reordered or altered before fitting"
     assert np.array_equal(seen_y[: len(X_known)], y), "the known labels do not match the rows weighted 1.0"
-    bg_label = det.background_label_ if hasattr(det, "background_label_") else seen_y[len(X_known)]
-    assert np.all(seen_y[len(X_known) :] == bg_label), "a down-weighted row does not carry the background label"
+    # det.background_label, NOT background_label_: the fitted-attribute spelling
+    # does not exist, so an earlier `hasattr(det, "background_label_")` branch was
+    # dead and the fallback compared the recorded labels against their own first
+    # element - which cannot catch a wrong label, only a non-constant one.
+    bg_label = det.background_label
+    assert np.all(seen_y[len(X_known) :] == bg_label), (
+        f"a down-weighted row does not carry the background label {bg_label}: "
+        f"got {sorted(set(seen_y[len(X_known):].tolist()))}"
+    )
     assert bg_label not in set(y.tolist()), "the background label collides with a known class"
 
     # and the size of the pool must not change its total say
@@ -1355,7 +1362,6 @@ def test_cover_disjoint_folds_really_are_five_disjoint_folds():
 
     # fold 0 must be the fold benchmark_splits returns, because the write-ups say
     # "fold 0, the one benchmark_splits returns" and name it as the inverting one
-    _, single = benchmark_splits(y, groups, seed=42)["cover_disjoint"], None
     single = benchmark_splits(y, groups, seed=42)["cover_disjoint"]
     assert np.array_equal(np.sort(folds[0][1]), np.sort(single[1])), (
         "fold 0 is not the fold benchmark_splits returns, so every write-up that "
@@ -1365,13 +1371,27 @@ def test_cover_disjoint_folds_really_are_five_disjoint_folds():
     direct = list(StratifiedGroupKFold(n_splits=5, shuffle=True, random_state=42).split(np.arange(len(y)), y, groups))
     assert all(np.array_equal(np.sort(a[1]), np.sort(b[1])) for a, b in zip(folds, direct, strict=True))
 
+    # and the seed has to reach sklearn: with one literal used throughout, a
+    # helper that ignored its ``seed`` argument satisfied every assertion above.
+    other = cover_disjoint_folds(y, groups, seed=7)
+    assert not np.array_equal(np.sort(folds[0][1]), np.sort(other[0][1])), (
+        "seed=42 and seed=7 give the same fold 0, so the seed is not reaching "
+        "StratifiedGroupKFold and every per-seed result is the same run"
+    )
+    direct7 = list(StratifiedGroupKFold(n_splits=5, shuffle=True, random_state=7).split(np.arange(len(y)), y, groups))
+    assert all(np.array_equal(np.sort(a[1]), np.sort(b[1])) for a, b in zip(other, direct7, strict=True))
 
-def test_the_overlap_subtraction_is_paired_so_more_draws_do_not_inflate_it():
-    """A max over ``draws x draws`` surrogate-reserved pairs set against a max
-    over ``draws`` clean comparisons grows with ``draws`` on its own - a second
-    floor of the same kind as the max-vs-mean one. Pairing each reserved draw
-    with its own best surrogate removes it, and the identity case proves the
-    subtraction cancels exactly however many draws there are."""
+
+def test_a_transform_that_does_nothing_scores_zero_at_every_draws():
+    """The identity case: a surrogate that reproduces the cover exactly must
+    score 0.00 however many draws there are.
+
+    Necessary but nowhere near sufficient, and this test used to be the only
+    guard on the metric. An identity surrogate's draws are byte-identical, so
+    any max over them collapses to a single value by construction - which is
+    exactly the degenerate case a max-over-draws floor cannot show up in. It
+    passes verbatim on both superseded versions of the metric. The real guard
+    is the varying-surrogate test below."""
     import qwm.classifier.surrogates as S
 
     real_families, real_apply, real_params = S.SURROGATE_FAMILIES, S.apply_surrogate, S.random_surrogate_params
@@ -1387,5 +1407,56 @@ def test_the_overlap_subtraction_is_paired_so_more_draws_do_not_inflate_it():
                 f"{sorted({r['margin_db'] for r in rows})} instead of 0.00 - the metric has a floor again"
             )
             assert {r["margin_db_worst_cover"] for r in rows} == {0.0}
+    finally:
+        S.SURROGATE_FAMILIES, S.apply_surrogate, S.random_surrogate_params = real_families, real_apply, real_params
+
+
+def test_more_draws_do_not_inflate_the_margin_of_a_surrogate_whose_draws_vary():
+    """The guard the identity test cannot be: a surrogate family whose draws
+    genuinely differ, where any max over those draws shows up as a climb.
+
+    This metric carried a sampling asymmetry three times. The third survived a
+    full review round because the only test on it used an identity surrogate,
+    whose draws are identical and whose max therefore collapses. Here each draw
+    perturbs the cover by a different amount, so a ``max`` over the surrogate
+    draws finds a better match the more draws it is given, while a mean does
+    not. Both superseded versions of the metric fail this; the current one
+    passes.
+
+    Measured on this fixture, draws 1 -> 8: the current metric moves
+    ``+5.72 -> +6.34 dB`` (non-monotone, sampling noise), the round-4 version
+    ``+5.72 -> +23.34`` and the round-3 version ``+5.72 -> +47.22``. The ``2.0``
+    bound sits well clear of both sides."""
+    import cv2
+
+    import qwm.classifier.surrogates as S
+
+    real_families, real_apply, real_params = S.SURROGATE_FAMILIES, S.apply_surrogate, S.random_surrogate_params
+
+    def _varying(img, name, seed=None, sigma=1.0, **kw):
+        # A blur whose radius is drawn per call, so each draw sits a different
+        # distance from the reserved blur and a max over draws can pick the
+        # closest. Noise around the cover will not do: its best draw is the
+        # identity, so the max saturates at 0.00 and the climb is invisible -
+        # the first attempt at this test made that mistake and passed on both
+        # superseded metrics.
+        return cv2.GaussianBlur(img, (0, 0), max(float(sigma), 0.1))
+
+    S.SURROGATE_FAMILIES = ("varying",)
+    S.apply_surrogate = _varying
+    S.random_surrogate_params = lambda name, rng: {"sigma": float(rng.uniform(0.3, 6.0))}
+    try:
+        best = {}
+        for draws in (1, 2, 4, 8):  # noqa: B007 - every value is reported on failure
+            rows = S.surrogate_overlap(OFFLINE_COVERS[:2], size=64, draws=draws, top=96, seed=3)
+            best[draws] = max(r["margin_db"] for r in rows)
+        climb = best[8] - best[1]
+        assert climb < 2.0, (
+            "the margin climbs with draws on its own: "
+            + ", ".join(f"draws={d} -> {v:+.2f} dB" for d, v in best.items())
+            + f" (a climb of {climb:+.2f} dB). Something on the surrogate side is a "
+            "max over the draws while the clean baseline has no pool to match it - "
+            "the same sampling asymmetry this metric has already had three times."
+        )
     finally:
         S.SURROGATE_FAMILIES, S.apply_surrogate, S.random_surrogate_params = real_families, real_apply, real_params

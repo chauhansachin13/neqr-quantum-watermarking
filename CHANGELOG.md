@@ -15,7 +15,7 @@ how much of that is recognising distortions the model has seen something like.
   fits the model, a second sets the threshold, a third is scored. The
   calibration group is a contiguous quarter of the remainder rotated by the
   fold, so 21 of 27 covers take a turn and none does it more than twice. `6,156`
-  images, `54 s` end to end on ten cores.
+  images, `106 s` end to end on ten cores.
 - **Three defects fixed in the published protocol**, each confirmed in the code
   before it was changed: unseen-attack images were drawn from *all* covers and
   scored against a cover-disjoint forest; the threshold was read off the test
@@ -51,13 +51,12 @@ how much of that is recognising distortions the model has seen something like.
   and reports, per reserved family, the surrogate that comes closest, sweeping
   the same parameter ranges the corpus draws from. Exactly three of the eight
   land closer to the attack than doing nothing does, on **every one of the 27
-  covers**: `gaussian_blur` by `box_blur` (`+13.19 dB` mean, `+9.98` worst cover),
-  `rescale` by `box_blur` (`+10.87`, `+6.31`) and `motion_blur` by `box_blur`
-  (`+6.74`, `+5.15`). The other five sit at or barely above zero and none clears
-  it on every cover. The split is exact: those three are precisely the three best
-  detected (`0.922`-`0.939`) and the other five precisely the five least detected
-  (`0.411`-`0.858`), with no overlap. The rank correlation across the eight is
-  `0.70` on the
+  covers**: `gaussian_blur` by `box_blur` (`+9.69 dB` mean, `+7.12` worst cover),
+  `rescale` by `box_blur` (`+8.02`, `+4.93`) and `motion_blur` by `box_blur`
+  (`+5.43`, `+3.69`). The other five sit at or below zero. The split is exact:
+  those three are precisely the three best detected (`0.922`-`0.939`) and the
+  other five precisely the five least detected (`0.411`-`0.858`), with no
+  overlap. The rank correlation across the eight is `0.76` on the
   mean margin and on the worst cover alike (`spearman_rho`, computed by the
   command). Removing the three smoothing surrogates drops the flagged share
   `0.740 → 0.536`.
@@ -82,7 +81,8 @@ how much of that is recognising distortions the model has seen something like.
   `0.0383` against `0.0378`; deployed flagged share `0.0347` against `0.0322`,
   13 of 25 for both; the other half of the pair, `cameraman`, is quiet at
   `0.0027`/`0.0089`/`0.0061`, and both halves are excluded from the ordinary set,
-  which is why it holds 25). It is never the worst — the most disruptive ordinary cover
+  which is why it holds 25). It is never the worst — the largest shift any ordinary cover produces on each
+  metric (three different covers: `immunohistochemistry`, `clock`, `chelsea`)
   shifts those three by `0.0119`, `0.1428` and `0.0818`. So the headline does not
   rest on the twin, but the earlier claim that the twin moves it *no more than*
   an ordinary cover was the stronger statement and is withdrawn: it rested on one
@@ -101,8 +101,10 @@ how much of that is recognising distortions the model has seen something like.
   ships because it is the superset, not because the data chose it.
 - **Not wired into PhotoShield — and "it breaks on fold 0" is not the reason.**
   Calibration transfer fails on one cover group in five for *every* arm, and the
-  kept gate fails hardest: on fold 0 `maxprob_v2` realises `0.380` against the new
-  arm's `0.265`. That evidence does not discriminate between the gates and, as
+  kept gate fails worse there than the arm being withheld: on fold 0 `maxprob_v2`
+  realises `0.380` against the new arm's `0.265`. It is not the worst of the five
+  - `background_conditioned_pruned` realises `0.381` - so "fails hardest", which
+  earlier versions of this entry claimed, is a superlative the data does not carry. That evidence does not discriminate between the gates and, as
   far as it goes, favours the arm being withheld; an earlier version of this entry
   offered it as a reason to keep the gate. What does hold back a release is that
   the advantage is concentrated on the three families a surrogate nearly
@@ -150,7 +152,7 @@ how much of that is recognising distortions the model has seen something like.
   is exactly constant and its shape moments are `0/0`; and the calibration
   rotation's in-code comment said "24 of 27" where the code, the committed splits
   and all three write-ups say 21.
-- **66 tests** in [`tests/test_openset.py`](tests/test_openset.py). Fifteen of
+- **67 tests** in [`tests/test_openset.py`](tests/test_openset.py). Fifteen of
   them exist because two rounds of adversarial review mutated this module and
   ran the suite: calibrating on the *test* knowns, feeding every arm one feature
   matrix, disabling each filter on the background class, deleting the tie

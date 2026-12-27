@@ -393,86 +393,85 @@
     {
       "surrogate": "box_blur",
       "reserved": "gaussian_blur",
-      "best_psnr_db": 40.6,
+      "best_psnr_db": 37.1,
       "clean_vs_reserved_db": 27.41,
-      "margin_db": 13.19,
-      "margin_db_worst_cover": 9.98,
+      "margin_db": 9.69,
+      "margin_db_worst_cover": 7.12,
       "n_covers": 27
     },
     {
       "surrogate": "box_blur",
       "reserved": "rescale",
-      "best_psnr_db": 40.17,
+      "best_psnr_db": 37.32,
       "clean_vs_reserved_db": 29.3,
-      "margin_db": 10.87,
-      "margin_db_worst_cover": 6.31,
+      "margin_db": 8.02,
+      "margin_db_worst_cover": 4.93,
       "n_covers": 27
     },
     {
       "surrogate": "box_blur",
       "reserved": "motion_blur",
-      "best_psnr_db": 33.49,
+      "best_psnr_db": 32.19,
       "clean_vs_reserved_db": 26.76,
-      "margin_db": 6.74,
-      "margin_db_worst_cover": 5.15,
+      "margin_db": 5.43,
+      "margin_db_worst_cover": 3.69,
       "n_covers": 27
     },
     {
-      "surrogate": "posterize",
+      "surrogate": "dropout_blocks",
       "reserved": "brightness",
-      "best_psnr_db": 17.45,
+      "best_psnr_db": 17.3,
       "clean_vs_reserved_db": 17.31,
-      "margin_db": 0.14,
-      "margin_db_worst_cover": -0.57,
+      "margin_db": -0.01,
+      "margin_db_worst_cover": -0.05,
       "n_covers": 27
     },
     {
       "surrogate": "dropout_blocks",
       "reserved": "gamma_correction",
-      "best_psnr_db": 17.75,
+      "best_psnr_db": 17.7,
       "clean_vs_reserved_db": 17.75,
-      "margin_db": -0.0,
-      "margin_db_worst_cover": -0.0,
-      "n_covers": 27
-    },
-    {
-      "surrogate": "dropout_blocks",
-      "reserved": "contrast_stretch",
-      "best_psnr_db": 20.32,
-      "clean_vs_reserved_db": 20.32,
-      "margin_db": -0.0,
-      "margin_db_worst_cover": -0.01,
+      "margin_db": -0.05,
+      "margin_db_worst_cover": -1.09,
       "n_covers": 27
     },
     {
       "surrogate": "dropout_blocks",
       "reserved": "speckle_noise",
-      "best_psnr_db": 23.48,
+      "best_psnr_db": 23.42,
       "clean_vs_reserved_db": 23.49,
-      "margin_db": -0.01,
-      "margin_db_worst_cover": -0.03,
+      "margin_db": -0.06,
+      "margin_db_worst_cover": -0.2,
       "n_covers": 27
     },
     {
       "surrogate": "dropout_blocks",
       "reserved": "sharpen",
-      "best_psnr_db": 27.94,
+      "best_psnr_db": 27.73,
       "clean_vs_reserved_db": 27.96,
-      "margin_db": -0.02,
-      "margin_db_worst_cover": -0.2,
+      "margin_db": -0.24,
+      "margin_db_worst_cover": -1.32,
+      "n_covers": 27
+    },
+    {
+      "surrogate": "dropout_blocks",
+      "reserved": "contrast_stretch",
+      "best_psnr_db": 18.78,
+      "clean_vs_reserved_db": 20.32,
+      "margin_db": -1.54,
+      "margin_db_worst_cover": -40.89,
       "n_covers": 27
     }
   ],
   "surrogate_closeness_vs_detection": {
     "n_families": 8,
     "n_covers": 27,
-    "spearman_margin_vs_flagged": 0.695,
-    "spearman_worst_cover_vs_flagged": 0.714,
+    "spearman_margin_vs_flagged": 0.762,
+    "spearman_worst_cover_vs_flagged": 0.69,
     "families_above_zero_margin": [
       "gaussian_blur",
       "rescale",
-      "motion_blur",
-      "brightness"
+      "motion_blur"
     ],
     "families_above_zero_on_every_cover": [
       "gaussian_blur",
@@ -1846,6 +1845,6 @@
       "smallest_reachable_two_sided_p": 0.25
     }
   ],
-  "build_time_s": 28.080392000003485,
-  "study_time_s": 5.130734042002587
+  "build_time_s": 28.19994629098801,
+  "study_time_s": 5.146616583020659
 }
