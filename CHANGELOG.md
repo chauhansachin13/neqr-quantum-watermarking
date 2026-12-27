@@ -51,10 +51,13 @@ how much of that is recognising distortions the model has seen something like.
   and reports, per reserved family, the surrogate that comes closest, sweeping
   the same parameter ranges the corpus draws from. Exactly three of the eight
   land closer to the attack than doing nothing does, on **every one of the 27
-  covers**: `gaussian_blur` by `box_blur` (`+14.12 dB` mean, `+4.61` worst cover),
-  `rescale` by `box_blur` (`+10.89`, `+3.94`) and `motion_blur` by `box_blur`
-  (`+6.81`, `+0.85`). The other five sit at or below zero. Those three are the
-  three best detected and the rank correlation across the eight is `0.76` on the
+  covers**: `gaussian_blur` by `box_blur` (`+13.19 dB` mean, `+9.98` worst cover),
+  `rescale` by `box_blur` (`+10.87`, `+6.31`) and `motion_blur` by `box_blur`
+  (`+6.74`, `+5.15`). The other five sit at or barely above zero and none clears
+  it on every cover. The split is exact: those three are precisely the three best
+  detected (`0.922`-`0.939`) and the other five precisely the five least detected
+  (`0.411`-`0.858`), with no overlap. The rank correlation across the eight is
+  `0.70` on the
   mean margin and on the worst cover alike (`spearman_rho`, computed by the
   command). Removing the three smoothing surrogates drops the flagged share
   `0.740 → 0.536`.
@@ -75,9 +78,11 @@ how much of that is recognising distortions the model has seen something like.
   now drops **each of the 27 covers in turn**, which is the only way to say
   whether the twin is unusual, and it is: on all three headline metrics the twin
   sits above the median of that distribution (AUROC `0.0042` against a median
-  `0.0017`, 19 of 26 ordinary covers shifting it less; matched flagged share
-  `0.0383` against `0.0376`; deployed flagged share `0.0347` against `0.0303`,
-  14 of 26 for both). It is never the worst — the most disruptive ordinary cover
+  `0.0016`, 18 of 25 ordinary covers shifting it less; matched flagged share
+  `0.0383` against `0.0378`; deployed flagged share `0.0347` against `0.0322`,
+  13 of 25 for both; the other half of the pair, `cameraman`, is quiet at
+  `0.0027`/`0.0089`/`0.0061`, and both halves are excluded from the ordinary set,
+  which is why it holds 25). It is never the worst — the most disruptive ordinary cover
   shifts those three by `0.0119`, `0.1428` and `0.0818`. So the headline does not
   rest on the twin, but the earlier claim that the twin moves it *no more than*
   an ordinary cover was the stronger statement and is withdrawn: it rested on one
@@ -131,9 +136,10 @@ how much of that is recognising distortions the model has seen something like.
   Three times in this item a document asserted a figure no committed results file
   held, and each was caught by hand. The script builds 32 quoted strings out of
   the results files and asserts each appears in the write-up that quotes it,
-  plus 11 structural claims (five folds per method, 4-of-5 and 5-of-5 sign
+  plus 12 structural claims (five folds per method, 4-of-5 and 5-of-5 sign
   counts, which fold inverts the cover-disjoint comparison, which three families
-  clear zero on every cover). It catches a number drifting by `0.001`, a results
+  clear zero on every cover) — a count the script now prints from the list rather
+  than hard-coding, since the hard-coded one was already wrong by one. It catches a number drifting by `0.001`, a results
   value changing under unchanged prose, and the deletion of a claim — that last
   being how a check quietly stops checking anything.
 - **Four more robustness fixes from the same review.** `cluster_bootstrap` now
@@ -144,7 +150,7 @@ how much of that is recognising distortions the model has seen something like.
   is exactly constant and its shape moments are `0/0`; and the calibration
   rotation's in-code comment said "24 of 27" where the code, the committed splits
   and all three write-ups say 21.
-- **64 tests** in [`tests/test_openset.py`](tests/test_openset.py). Fifteen of
+- **66 tests** in [`tests/test_openset.py`](tests/test_openset.py). Fifteen of
   them exist because two rounds of adversarial review mutated this module and
   ran the suite: calibrating on the *test* knowns, feeding every arm one feature
   matrix, disabling each filter on the background class, deleting the tie
@@ -522,9 +528,9 @@ v2 while remaining 100% backward-compatible with v1 and v2 APIs.
   cover-disjoint RF accuracy improves from `97.64 %` to `99.21 %`. (This entry
   also claimed open-set AUROC `0.884 → 0.930` and rejection `34.4 % → 56.6 %`;
   those are withdrawn — see item 5 of `docs/IMPROVEMENTS.md`. Measured, the 162-d
-  vector gives `0.964` / `88.4 %` on the random split and `0.890 ± 0.058` /
-  `51.1 % ± 27.0` over all five cover-disjoint folds, against the 137-d vector's
-  `0.922` / `51.6 %` and `0.808 ± 0.067` / `32.8 % ± 18.5`. The direction holds
+  vector gives `0.964` / `88.4 %` on the random split and `0.890 ± 0.064` /
+  `51.1 % ± 30.2` over all five cover-disjoint folds, against the 137-d vector's
+  `0.922` / `51.6 %` and `0.808 ± 0.075` / `32.8 % ± 20.6`. The direction holds
   on both splits — 5 of 5 folds on AUROC, 4 of 5 on the flagged share — but
   neither published figure is one this codebase produces.)
 - **Upgraded interactive web demo & CLI**: `qwm serve` now supports all 7 schemes,

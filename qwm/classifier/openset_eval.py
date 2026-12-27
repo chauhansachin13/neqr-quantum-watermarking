@@ -462,11 +462,15 @@ def cover_similarity(cover_names: list[str], size: int = 256, top: int = 5) -> l
     quite: ``cameraman`` (the standard set) and ``camera`` (scikit-image) are two
     frames of the same photograph - same subject, same tripod, same background,
     different pose - and they correlate far above every other pair.  They are
-    kept, because dropping one would re-shuffle all five folds and a control that
-    drops an unrelated cover moves the headline by the same amount, so the change
-    would measure re-splitting rather than de-duplication.  What is not
-    acceptable is leaving it undisclosed, so the study reports this table beside
-    the result and the README quotes its top row.
+    kept, because dropping one would re-shuffle all five folds, so the change
+    would measure re-splitting as much as de-duplication.  An earlier version of
+    this docstring also gave as a reason that dropping an unrelated cover moves
+    the headline by the same amount; that was measured against a single control
+    cover and does not survive the full leave-one-out sweep, which puts the twin
+    above the median shift on all three headline metrics.  It is still never the
+    most disruptive cover.  What is not acceptable is leaving any of this
+    undisclosed, so the study reports this table, and the full sweep, beside the
+    result.
     """
     from qwm.data import load_image
 
@@ -654,6 +658,11 @@ def spearman_rho(a, b) -> float:
     b = np.asarray(b, dtype=float)
     if len(a) != len(b):
         raise ValueError(f"spearman_rho needs equal lengths, got {len(a)} and {len(b)}")
+    if not (np.all(np.isfinite(a)) and np.all(np.isfinite(b))):
+        # argsort puts NaN last, so without this a NaN silently ranks as the
+        # largest value and the function returns a plausible number where scipy
+        # returns nan.
+        return float("nan")
     if len(a) < 3:
         raise ValueError(f"spearman_rho needs at least 3 points, got {len(a)}")
 
@@ -697,9 +706,18 @@ def eta_squared_chance_floor(X: np.ndarray, y: np.ndarray, groups: np.ndarray, n
     return float(np.mean(draws))
 
 
-EXACT_SIGNED_RANK_MAX_N = 22
-"""Largest ``n`` :func:`exact_signed_rank_p` will enumerate: 2**22 rows is a few
-seconds and about 100 MB; 2**40 is a terabyte."""
+EXACT_SIGNED_RANK_MAX_N = 18
+"""Largest ``n`` :func:`exact_signed_rank_p` will enumerate.
+
+Measured with ``tracemalloc`` around the call, not estimated: n = 18 peaks at
+75 MB, n = 20 at 336 MB and n = 22 at 1.48 GB - the function builds three
+``(2**n, n)`` float64 arrays, so the cost is ``3 * 2**n * n * 8`` bytes and
+quadruples every two steps.  18 is where that is small enough for a test to call
+it repeatedly on a shared CI runner, and far above the five paired folds this
+module actually compares.  n = 40, the pooled per-family comparison this module
+argues against, would be 352 TB for one array, which is how that input kills the
+process instead of raising.
+"""
 
 
 def exact_signed_rank_p(diff: np.ndarray) -> float:

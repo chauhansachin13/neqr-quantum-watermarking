@@ -408,35 +408,52 @@ def classifier_study(samples_per_class: int = 500, seed: int = 42, images: list[
     # coordinates and no command in the repo produced it - the figures it quoted
     # reproduce under neither feature set nor either split.  Measured here so
     # the claim is backed by a committed artefact or corrected.
-    open_set_v2 = open_set_g_v2 = None
+    # build_benchmark_data is called with include_v2_descriptors=True above, so
+    # this matrix is always present; it is read through data.features rather than
+    # recomputed so the two stay in step if that default ever changes.
     disjoint_folds: dict[str, list[dict]] = {}
-    if "descriptors_v2" in data.features:
-        X2 = data.features["descriptors_v2"]
-        Xu2, nu2 = unseen_attack_samples(covers, unseen_per_attack, 256, seed + 1, feature_kind="descriptors_v2")
-        open_set_v2 = open_set_evaluation(make_classifier(seed).fit(X2[tr], data.y[tr]), X2[te], data.y[te], Xu2, nu2)
-        open_set_g_v2 = open_set_evaluation(make_classifier(seed).fit(X2[ctr], data.y[ctr]), X2[cte], data.y[cte], Xu2, nu2)
-        # ``benchmark_splits`` hands back ONE cover-disjoint fold, and that fold
-        # is not representative: on the published corpus it is the only one of
-        # the five where the 162-d vector flags *fewer* unknowns than the 137-d
-        # one, so a conclusion drawn from it alone inverts the comparison.  All
-        # five are measured and the mean is what the write-ups quote.
-        for kind, Xk, Xuk, nuk in (("descriptors", Xd, Xu, nu), ("descriptors_v2", X2, Xu2, nu2)):
-            for i, (ftr, fte) in enumerate(cover_disjoint_folds(data.y, data.groups, seed)):
-                r = open_set_evaluation(make_classifier(seed).fit(Xk[ftr], data.y[ftr]), Xk[fte], data.y[fte], Xuk, nuk)
-                disjoint_folds.setdefault(kind, []).append({"fold": i, "auroc": r["auroc"], "unseen_rejected": r["unseen_rejected"], "known_accuracy": r["known_accuracy"]})
-        if verbose:
-            print(f"  open-set 137-d: AUROC {open_set['auroc']:.4f} random / {open_set_g['auroc']:.4f} cover-disjoint (fold 0)")
-            print(f"  open-set 162-d: AUROC {open_set_v2['auroc']:.4f} random / {open_set_g_v2['auroc']:.4f} cover-disjoint (fold 0)")
-            print(f"    flagged unknown: {open_set['unseen_rejected']:.4f} -> {open_set_v2['unseen_rejected']:.4f} (random)")
-            for kind in ("descriptors", "descriptors_v2"):
-                rs = disjoint_folds[kind]
-                au = float(np.mean([r["auroc"] for r in rs])), float(np.std([r["auroc"] for r in rs]))
-                fl = float(np.mean([r["unseen_rejected"] for r in rs])), float(np.std([r["unseen_rejected"] for r in rs]))
-                print(f"    all 5 cover-disjoint folds, {kind:14s}: AUROC {au[0]:.4f}+-{au[1]:.4f}  flagged {fl[0]:.4f}+-{fl[1]:.4f}")
-            v1 = disjoint_folds["descriptors"]
-            v2 = disjoint_folds["descriptors_v2"]
-            more = sum(b["unseen_rejected"] > a["unseen_rejected"] for a, b in zip(v1, v2, strict=True))
-            print(f"    162-d flags more unknowns in {more}/5 cover-disjoint folds (fold 0, the one benchmark_splits returns, is not one of them)")
+    X2 = data.features["descriptors_v2"]
+    Xu2, nu2 = unseen_attack_samples(covers, unseen_per_attack, 256, seed + 1, feature_kind="descriptors_v2")
+    open_set_v2 = open_set_evaluation(make_classifier(seed).fit(X2[tr], data.y[tr]), X2[te], data.y[te], Xu2, nu2)
+    open_set_g_v2 = open_set_evaluation(make_classifier(seed).fit(X2[ctr], data.y[ctr]), X2[cte], data.y[cte], Xu2, nu2)
+    # ``benchmark_splits`` hands back ONE cover-disjoint fold, and that fold
+    # is not representative: on the published corpus it is the only one of
+    # the five where the 162-d vector flags *fewer* unknowns than the 137-d
+    # one, so a conclusion drawn from it alone inverts the comparison.  All
+    # five are measured and the mean is what the write-ups quote.
+    for kind, Xk, Xuk, nuk in (("descriptors", Xd, Xu, nu), ("descriptors_v2", X2, Xu2, nu2)):
+        for i, (ftr, fte) in enumerate(cover_disjoint_folds(data.y, data.groups, seed)):
+            r = open_set_evaluation(make_classifier(seed).fit(Xk[ftr], data.y[ftr]), Xk[fte], data.y[fte], Xuk, nuk)
+            disjoint_folds.setdefault(kind, []).append({"fold": i, "auroc": r["auroc"], "unseen_rejected": r["unseen_rejected"], "known_accuracy": r["known_accuracy"]})
+    # One authoritative mean and spread, written out rather than left for each
+    # reader to recompute.  ``ddof=1`` because every other ``±`` this project
+    # publishes is the sample standard deviation, and mixing the two put a
+    # population std next to sample stds in the same table.
+    disjoint_summary = {
+        kind: {
+            f"{key}_{stat}": float(np.mean([r[key] for r in rs]) if stat == "mean" else np.std([r[key] for r in rs], ddof=1))
+            for key in ("auroc", "unseen_rejected", "known_accuracy")
+            for stat in ("mean", "std")
+        }
+        for kind, rs in disjoint_folds.items()
+    }
+    if verbose:
+        print(f"  open-set 137-d: AUROC {open_set['auroc']:.4f} random / {open_set_g['auroc']:.4f} cover-disjoint (fold 0)")
+        print(f"  open-set 162-d: AUROC {open_set_v2['auroc']:.4f} random / {open_set_g_v2['auroc']:.4f} cover-disjoint (fold 0)")
+        print(f"    flagged unknown: {open_set['unseen_rejected']:.4f} -> {open_set_v2['unseen_rejected']:.4f} (random)")
+        for kind in ("descriptors", "descriptors_v2"):
+            d = disjoint_summary[kind]
+            print(
+                f"    all 5 cover-disjoint folds, {kind:14s}: "
+                f"AUROC {d['auroc_mean']:.4f}+-{d['auroc_std']:.4f}  "
+                f"flagged {d['unseen_rejected_mean']:.4f}+-{d['unseen_rejected_std']:.4f}"
+            )
+        v1 = disjoint_folds["descriptors"]
+        v2 = disjoint_folds["descriptors_v2"]
+        more = sum(b["unseen_rejected"] > a["unseen_rejected"] for a, b in zip(v1, v2, strict=True))
+        inverted = sorted(i for i, (x, y) in enumerate(zip(v1, v2, strict=True)) if y["unseen_rejected"] <= x["unseen_rejected"])
+        note = f"fold(s) {inverted} invert it" if inverted else "no fold inverts it"
+        print(f"    162-d flags more unknowns in {more}/5 cover-disjoint folds ({note}; benchmark_splits returns fold 0)")
     importances = top_features(rf, k=15)
     out = {
         "models": pd.DataFrame(rows),
@@ -445,6 +462,7 @@ def classifier_study(samples_per_class: int = 500, seed: int = 42, images: list[
         "open_set_v2": open_set_v2,
         "open_set_cover_disjoint_v2": open_set_g_v2,
         "open_set_cover_disjoint_all_folds": disjoint_folds or None,
+        "open_set_cover_disjoint_fold_summary": disjoint_summary or None,
         "top_features": importances,
         "n_samples": int(len(data.y)),
         "n_covers": data.n_covers,
@@ -678,10 +696,16 @@ def open_set_study(
                     twin_shift = shifts.get(twin)
                     if twin_shift is None:
                         continue
-                    others = sorted(v for k, v in shifts.items() if k != twin)
+                    # Both halves of the pair leave the "ordinary" set.  Keeping
+                    # the other half in it would count a near-duplicate cover as
+                    # evidence of what ordinary covers do, which is the one thing
+                    # this control exists to measure.
+                    others = sorted(v for k, v in shifts.items() if k not in pair)
                     twin_rank[key] = {
                         "twin": twin,
                         "twin_shift": round(twin_shift, 4),
+                        "other_half": sorted(pair)[1],
+                        "other_half_shift": round(shifts[sorted(pair)[1]], 4) if sorted(pair)[1] in shifts else None,
                         "median_other_shift": round(float(np.median(others)), 4),
                         "max_other_shift": round(float(max(others)), 4),
                         "ordinary_covers_moving_it_less": int(sum(1 for v in others if v < twin_shift)),
@@ -691,14 +715,15 @@ def open_set_study(
                 print(f"\n  dropping each cover in turn and re-running the headline comparison ({len(dropped)} covers):")
                 for key, r in twin_rank.items():
                     print(
-                        f"    {key.replace('_gain', ''):<14s} the twin ({r['twin']}) shifts it {r['twin_shift']:.4f}; "
+                        f"    {key.replace('_gain', ''):<14s} the pair ({r['twin']} {r['twin_shift']:.4f}, "
+                        f"{r['other_half']} {r['other_half_shift']:.4f}); "
                         f"{r['ordinary_covers_moving_it_less']} of {r['n_ordinary_covers']} ordinary covers shift it less "
-                        f"(median {r['median_other_shift']:.4f}, worst {r['max_other_shift']:.4f})"
+                        f"than {r['twin']} does (median {r['median_other_shift']:.4f}, worst {r['max_other_shift']:.4f})"
                     )
 
     # How close each surrogate gets to each reserved family *in effect*, not by
     # name.  This is the honest limit on "genuinely never-seen".
-    overlap = surrogate_overlap(tuple(data.cover_names), size, draws=3, top=96, seed=seed)
+    overlap = surrogate_overlap(tuple(data.cover_names), size, draws=6, top=96, seed=seed)
     by_reserved: dict[str, dict] = {}
     for row in overlap:
         if row["margin_db"] > by_reserved.get(row["reserved"], {"margin_db": -1e9})["margin_db"]:

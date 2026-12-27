@@ -422,8 +422,8 @@ v3 addresses the major structural, algorithmic, and quantum-simulation gaps left
    |---|---|---|---|
    | 137-d `descriptors` | random (all covers in training) | `0.922` | `51.6 %` |
    | 162-d `descriptors_v2` | random | `0.964` | `88.4 %` |
-   | 137-d `descriptors` | cover-disjoint, mean of 5 folds | `0.808 ± 0.067` | `32.8 % ± 18.5` |
-   | 162-d `descriptors_v2` | cover-disjoint, mean of 5 folds | `0.890 ± 0.058` | `51.1 % ± 27.0` |
+   | 137-d `descriptors` | cover-disjoint, mean of 5 folds | `0.808 ± 0.075` | `32.8 % ± 20.6` |
+   | 162-d `descriptors_v2` | cover-disjoint, mean of 5 folds | `0.890 ± 0.064` | `51.1 % ± 30.2` |
 
    So the *direction* of the withdrawn claim holds on both splits — the extra
    coordinates raise AUROC in 5 of 5 cover-disjoint folds and the flagged share
@@ -463,14 +463,14 @@ v3 addresses the major structural, algorithmic, and quantum-simulation gaps left
    `StratifiedGroupKFold` fold and used them as the baseline this item improves
    on, which was wrong twice over. The nearest honest comparison is the
    cover-disjoint row now measured there: 162-d `descriptors_v2` with a
-   max-probability gate flags `51.1 % ± 27.0` of unseen attacks when the covers
+   max-probability gate flags `51.1 % ± 30.2` of unseen attacks when the covers
    are held out, against the `42.4 % ± 28.8` of `maxprob_v2` here. Both are
    means over five folds with a spread as wide as the gap between them, and the
-   protocols still differ (threshold from the test fold against threshold from
-   held-out calibration covers; 20 covers against 27; 800 unknown images built
-   from every cover against 240-288 per fold built only from that fold's test
-   covers), so the two are not a like-for-like delta and no gain is claimed from
-   the difference.
+   protocols still differ in the way that matters most: 20 covers against 27,
+   and 800 unknown images built from *every* cover against 240-288 per fold
+   built only from that fold's test covers. On the `51.1 %` side roughly four
+   fifths of the unknowns come from covers that fold trained on, so it is not a
+   like-for-like delta and no gain is claimed from the difference.
    **No p below `0.0625` is reachable and none is claimed.** Within a fold the
    eight reserved families share a model, a threshold and a known test set, so
    5 x 8 is five trials; the exact two-sided signed-rank p of all three headline
@@ -483,9 +483,11 @@ v3 addresses the major structural, algorithmic, and quantum-simulation gaps left
    `surrogate_overlap()` compares pictures rather than names, over the same
    parameter ranges the corpus draws from, and finds exactly three of the eight
    reserved families closer to a surrogate than to doing nothing on every one of
-   the 27 covers: `gaussian_blur` by `box_blur` (`+14.12 dB` mean, `+4.61` worst
-   cover), `rescale` by `box_blur` (`+10.89`, `+3.94`) and `motion_blur` by
-   `box_blur` (`+6.81`, `+0.85`). The other five sit at or below zero. Those three
+   the 27 covers: `gaussian_blur` by `box_blur` (`+13.19 dB` mean, `+9.98` worst
+   cover), `rescale` by `box_blur` (`+10.87`, `+6.31`) and `motion_blur` by
+   `box_blur` (`+6.74`, `+5.15`). The other five sit at or barely above zero and
+   none clears it on every cover; the split is exact, those three being precisely
+   the three best detected and the other five precisely the five least. Those three
    are the three best detected, the rank correlation across the eight families is
    `0.76`, and removing the three smoothing surrogates drops the flagged share
    `0.740 -> 0.536`. The detector largely recognises distortions it has seen

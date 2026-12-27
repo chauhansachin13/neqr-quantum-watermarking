@@ -325,6 +325,24 @@
       }
     ]
   },
+  "open_set_cover_disjoint_fold_summary": {
+    "descriptors": {
+      "auroc_mean": 0.8075461398500545,
+      "auroc_std": 0.0747219670639664,
+      "unseen_rejected_mean": 0.328,
+      "unseen_rejected_std": 0.20648584999946124,
+      "known_accuracy_mean": 0.9470096079724832,
+      "known_accuracy_std": 0.04876846210565781
+    },
+    "descriptors_v2": {
+      "auroc_mean": 0.8899849135443605,
+      "auroc_std": 0.06444677872213453,
+      "unseen_rejected_mean": 0.511,
+      "unseen_rejected_std": 0.3021943186924599,
+      "known_accuracy_mean": 0.9697941282919249,
+      "known_accuracy_std": 0.049403536111530554
+    }
+  },
   "top_features": [
     [
       "median_res_zero",
@@ -395,5 +413,5 @@
     15,
     19
   ],
-  "build_time_s": 69.53855912499421
+  "build_time_s": 69.70758200000273
 }

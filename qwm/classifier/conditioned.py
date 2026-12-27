@@ -214,7 +214,12 @@ def descriptor_views(
     # moments are 0/0 and come back NaN.  Left alone that NaN propagates into the
     # relative-difference block and the 232-d vector is non-finite where the
     # 162-d vector is clean - the conditioning would be *creating* the defect,
-    # and build_open_set_data would then drop the row without saying so.  A
+    # and ``_reject_non_finite`` would then abort the whole study on a cover the
+    # 162-d path handles fine.  (An earlier version of this comment said the row
+    # would be dropped silently; it would not - that check raises and names the
+    # coordinate, the family and the cover.  Zero-filling here is still the right
+    # answer, but it is trading a loud stop for a defined value, not fixing a
+    # silent one.)  A
     # constant reference has no skew and no excess kurtosis, so zero is the
     # value those coordinates are reaching for.  ``v2`` itself is untouched,
     # non-finite coordinates included, so published v2 numbers do not move.

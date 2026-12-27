@@ -1009,6 +1009,11 @@ class _WeightSpy(BaseEstimator, ClassifierMixin):
 
     def fit(self, X, y, sample_weight=None):
         self.seen_weight_ = None if sample_weight is None else np.asarray(sample_weight, dtype=float).copy()
+        # X and y are recorded too: a weight vector is only right if it lines up
+        # with the rows it weighs, and checking the vector alone cannot tell a
+        # correct one from the same vector applied to a different row order.
+        self.seen_X_ = np.asarray(X, dtype=float).copy()
+        self.seen_y_ = np.asarray(y).copy()
         self.classes_ = np.unique(y)
         self.n_rows_ = len(y)
         return self
@@ -1045,6 +1050,17 @@ def test_the_background_class_is_actually_down_weighted():
     assert det.background_weight_ == pytest.approx(w[len(X_known)])
     # the pool is down-weighted, not up-weighted
     assert w[len(X_known) :].sum() < w[: len(X_known)].sum()
+
+    # The weight vector is only right if it lines up with the rows it weighs:
+    # the same vector handed to a different row order would pass every assertion
+    # above. Check the recorded X and y, not just the weights.
+    seen_X, seen_y = det.model_.seen_X_, det.model_.seen_y_
+    assert np.array_equal(seen_X[: len(X_known)], X_known), "the known rows were reordered or altered before fitting"
+    assert np.array_equal(seen_X[len(X_known) :], X_bg), "the background rows were reordered or altered before fitting"
+    assert np.array_equal(seen_y[: len(X_known)], y), "the known labels do not match the rows weighted 1.0"
+    bg_label = det.background_label_ if hasattr(det, "background_label_") else seen_y[len(X_known)]
+    assert np.all(seen_y[len(X_known) :] == bg_label), "a down-weighted row does not carry the background label"
+    assert bg_label not in set(y.tolist()), "the background label collides with a known class"
 
     # and the size of the pool must not change its total say
     bigger = BackgroundOpenSetDetector(estimator=_WeightSpy(), seed=0).fit(X_known, y, np.r_[X_bg, X_bg])
@@ -1191,6 +1207,38 @@ def test_each_overlap_draw_really_draws_different_parameters():
         varied = {name for name, _ in calls if len({p for n, p in calls if n == name}) > 1}
         assert len(varied) >= len(families) - 1, f"{side}: only {sorted(varied)} drew more than one parameter set"
 
+    # Drawing them is not using them.  Spy on the two appliers and require that
+    # what each receives is exactly what was drawn for it, in order - a version
+    # that sampled the parameters and then called the attack without them would
+    # satisfy every assertion above.
+    applied: dict[str, list] = {"reserved": [], "surrogate": []}
+    real_apply_u, real_apply_s = A.apply_unseen_attack, S.apply_surrogate
+
+    def spy_apply_unseen(img, name, seed=None, **kw):
+        applied["reserved"].append((name, tuple(sorted(kw.items()))))
+        return real_apply_u(img, name, seed=seed, **kw)
+
+    def spy_apply_surrogate(img, name, seed=None, **kw):
+        applied["surrogate"].append((name, tuple(sorted(kw.items()))))
+        return real_apply_s(img, name, seed=seed, **kw)
+
+    seen["reserved"].clear()
+    seen["surrogate"].clear()
+    A.random_unseen_params, S.random_surrogate_params = spy_unseen, spy_surrogate
+    A.apply_unseen_attack, S.apply_surrogate = spy_apply_unseen, spy_apply_surrogate
+    try:
+        S.surrogate_overlap(OFFLINE_COVERS[:2], size=64, draws=3, top=96, seed=0)
+    finally:
+        A.random_unseen_params, S.random_surrogate_params = real_unseen, real_surrogate
+        A.apply_unseen_attack, S.apply_surrogate = real_apply_u, real_apply_s
+
+    for side in ("reserved", "surrogate"):
+        assert applied[side] == seen[side], (
+            f"{side}: what reached the attack is not what was drawn for it "
+            f"({len(applied[side])} applications against {len(seen[side])} draws)"
+        )
+        assert all(kw for _, kw in applied[side]), f"{side}: an application got no parameters at all"
+
 
 def test_cluster_bootstrap_refuses_the_one_input_it_exists_to_prevent():
     """Handed per-family rows it used to keep whichever family came last and
@@ -1281,3 +1329,63 @@ def test_the_exact_p_refuses_an_n_it_cannot_enumerate():
     # zeros are dropped before the count, so padding with them stays allowed
     padded = np.r_[np.arange(1, EXACT_SIGNED_RANK_MAX_N + 1, dtype=float), np.zeros(50)]
     assert exact_signed_rank_p(padded) == pytest.approx(exact_signed_rank_p(np.arange(1, EXACT_SIGNED_RANK_MAX_N + 1, dtype=float)))
+
+
+def test_cover_disjoint_folds_really_are_five_disjoint_folds():
+    """The whole point of commit 8193cac: ``benchmark_splits`` hands back one of
+    these, and that one fold inverts the comparison the write-ups draw from all
+    five. Nothing pinned the helper that replaced it."""
+    from sklearn.model_selection import StratifiedGroupKFold
+
+    from qwm.classifier.benchmark import benchmark_splits, cover_disjoint_folds
+
+    rng = np.random.default_rng(0)
+    y = np.repeat(np.arange(9), 40)
+    groups = np.tile(np.arange(20), 18)
+    rng.shuffle(groups)
+
+    folds = cover_disjoint_folds(y, groups, seed=42)
+    assert len(folds) == 5, f"{len(folds)} folds, not 5 - the five-fold mean the write-ups quote assumes five"
+    for i, (tr, te) in enumerate(folds):
+        assert not set(groups[tr]) & set(groups[te]), f"fold {i} leaks a cover between train and test"
+        assert len(tr) and len(te)
+    # every row is tested exactly once across the five folds
+    tested = np.concatenate([te for _, te in folds])
+    assert sorted(tested.tolist()) == list(range(len(y))), "the folds do not partition the rows"
+
+    # fold 0 must be the fold benchmark_splits returns, because the write-ups say
+    # "fold 0, the one benchmark_splits returns" and name it as the inverting one
+    _, single = benchmark_splits(y, groups, seed=42)["cover_disjoint"], None
+    single = benchmark_splits(y, groups, seed=42)["cover_disjoint"]
+    assert np.array_equal(np.sort(folds[0][1]), np.sort(single[1])), (
+        "fold 0 is not the fold benchmark_splits returns, so every write-up that "
+        "names fold 0 as the one it returns is pointing at a different fold"
+    )
+    # and it is the same five folds sklearn would give directly
+    direct = list(StratifiedGroupKFold(n_splits=5, shuffle=True, random_state=42).split(np.arange(len(y)), y, groups))
+    assert all(np.array_equal(np.sort(a[1]), np.sort(b[1])) for a, b in zip(folds, direct, strict=True))
+
+
+def test_the_overlap_subtraction_is_paired_so_more_draws_do_not_inflate_it():
+    """A max over ``draws x draws`` surrogate-reserved pairs set against a max
+    over ``draws`` clean comparisons grows with ``draws`` on its own - a second
+    floor of the same kind as the max-vs-mean one. Pairing each reserved draw
+    with its own best surrogate removes it, and the identity case proves the
+    subtraction cancels exactly however many draws there are."""
+    import qwm.classifier.surrogates as S
+
+    real_families, real_apply, real_params = S.SURROGATE_FAMILIES, S.apply_surrogate, S.random_surrogate_params
+    S.SURROGATE_FAMILIES = ("identity",)
+    S.apply_surrogate = lambda img, name, seed=None, **kw: img.copy()
+    S.random_surrogate_params = lambda name, rng: {"unused": float(rng.random())}
+    try:
+        for draws in (1, 2, 3, 6):
+            rows = S.surrogate_overlap(OFFLINE_COVERS[:2], size=64, draws=draws, top=96, seed=1)
+            assert rows, "no rows"
+            assert {r["margin_db"] for r in rows} == {0.0}, (
+                f"draws={draws}: a transform that does nothing scores "
+                f"{sorted({r['margin_db'] for r in rows})} instead of 0.00 - the metric has a floor again"
+            )
+            assert {r["margin_db_worst_cover"] for r in rows} == {0.0}
+    finally:
+        S.SURROGATE_FAMILIES, S.apply_surrogate, S.random_surrogate_params = real_families, real_apply, real_params

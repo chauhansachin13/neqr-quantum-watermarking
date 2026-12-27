@@ -55,7 +55,7 @@ Everything runs on classical hardware. No quantum advantage is claimed.
 | Qubits per 2×2 block | 354 / 400 / 400 | **44 / 40 / 41** (keyed: 44 / 45), garbage-free, exact |
 | Behaviour under hardware noise | not studied | Aer noisy simulation on heavy-hex: a block is right in **25 %** of runs at today's p2 ≈ 1e-3; **99 % needs p2 < 1e-5** (error correction) |
 | Attack-type accuracy | 96.56 % (random split, raw pixels) | 99.1 % random split, **86.5 % / 88.9 % on unseen covers**; raw pixels 56 % |
-| Unknown attacks | not studied | **51.6 %** flagged as unknown (AUROC 0.92) — fitted on a random split with every cover in training; under the disjoint-cover protocol of [section 4b](#4b-open-set-detection-measured-honestly-qwm-openset-benchmark) a max-probability gate reaches `0.42 ± 0.29` and a cover-conditioned background class `0.74 ± 0.24` |
+| Unknown attacks | not studied | **51.6 %** flagged as unknown (AUROC 0.92) — fitted on a random split with every cover in training; under the disjoint-cover protocol of [section 4b](#4b-open-set-detection-measured-honestly-qwm-openset-benchmark) a max-probability gate reaches `0.42 ± 0.29` and a cover-conditioned background class `0.74 ± 0.23` |
 
 The derivations, security argument and full tables are in
 [docs/IMPROVEMENTS.md](docs/IMPROVEMENTS.md). The v1 module-by-module
@@ -517,14 +517,21 @@ and changing only the protocol:
 
 | 162-d `descriptors_v2`, max-probability gate | Flagged unknown |
 |---|---|
-| random split, threshold from the test fold (all 20 covers in training) | `88.4 %` |
-| held-out cover group, threshold from the test fold, mean of all 5 folds | `51.1 % ± 27.0` |
-| 5 rotating folds, threshold from held-out *calibration* covers (`maxprob_v2` below) | `42.4 % ± 28.8` |
+| random split, all 20 covers in training | `88.4 %` |
+| held-out cover group, mean of all 5 folds | `51.1 % ± 30.2` |
+| 5 rotating folds, unknowns only from held-out covers (`maxprob_v2` below) | `42.4 % ± 28.8` |
 
-So holding a cover out costs most of what the random split appears to deliver,
-and taking the threshold from covers the model neither trains on nor scores
-costs a little more again. The spread is as wide as the gap, which is the point
-of quoting it.
+**All three take their threshold from the test knowns**, so the column is not
+measuring calibration transfer; an earlier version of this table labelled the
+third row "threshold from held-out calibration covers", which is the *other*
+metric (`flagged_at_tau`, `49.1 %` at a realised `11.0 %` rather than a nominal
+`5 %`). **And the first two rows build their unknown images from every cover**:
+in fold 0, `644` of the `800` unknowns come from covers that fold trained on.
+Only the third row draws its unknowns solely from the covers being held out.
+So the step from `88.4 %` to `51.1 %` measures what holding covers out of
+*training* costs, and the step to `42.4 %` adds holding them out of the unknown
+pool as well. The spread is as wide as the gap, which is the point of quoting
+it.
 
 **The middle row is a mean over five folds, and quoting one fold would have
 inverted the comparison.** `benchmark_splits` returns `next(sgkf.split(...))` —
@@ -541,8 +548,11 @@ a second sets the threshold, a third is scored. The calibration group is a
 contiguous quarter of the remainder rotated by the fold, so 21 of the 27 covers
 take a turn at setting the threshold and none does it more than twice — under
 the obvious fixed stride, one cover set it in four folds of five and eleven
-covers never did. Five folds, so every number has a spread. `6,156` images,
-`54 s` end to end on a 10-core laptop.
+covers never did. Five folds, so every number has a spread. `6,156` images
+(`2,916` known, `1,944` surrogate, `1,296` reserved-unknown), `105 s` end to end
+on a 10-core laptop — about twice what it was before the leave-one-cover-out
+sweep replaced a two-cover control and the overlap metric went from 3 draws to
+6.
 
 Two changes are then measured separately, on identical folds. **Cover-conditioned
 features** drop the 110 coordinates of the 162-d vector that describe the
@@ -588,27 +598,35 @@ matters for deployment — flagged share at the calibrated threshold `+0.193`.
   closest to reproducing it, sweeping the same parameter ranges the corpus
   itself draws from. Exactly three of the eight land closer to the attack than
   doing nothing does, and they do it on **every one of the 27 covers**:
-  `gaussian_blur` by `box_blur` (`+14.12 dB` on average, `+4.61` on its worst
-  cover), `rescale` by `box_blur` (`+10.89`, worst `+3.94`) and `motion_blur` by
-  `box_blur` (`+6.81`, worst `+0.85`). The other five sit at or below zero
-  (`brightness` `−0.01`, `gamma_correction` `−0.04`, `speckle_noise` `−0.05`,
-  `sharpen` `−0.16`, `contrast_stretch` `−1.78`). Those same three are the three
-  best detected, and across the eight families the rank correlation between
-  closeness and catch rate is `0.76` — on the mean margin and on the worst cover
-  alike. Dropping the three smoothing surrogates takes the flagged share from
-  `0.740` to `0.536`. **So this detector largely recognises distortions it has
+  `gaussian_blur` by `box_blur` (`+13.19 dB` on average, `+9.98` on its worst
+  cover), `rescale` by `box_blur` (`+10.87`, worst `+6.31`) and `motion_blur` by
+  `box_blur` (`+6.74`, worst `+5.15`). The other five sit at or barely above zero
+  and none of them clears it on every cover (`brightness` `+0.14` but `−0.57` on
+  its worst, `gamma_correction` `−0.00`, `contrast_stretch` `−0.00`,
+  `speckle_noise` `−0.01`, `sharpen` `−0.02`).
+  **The split is exact.** The three families a surrogate reproduces on every
+  cover are precisely the three best detected (`0.922`, `0.938`, `0.939`), and
+  the five it does not are precisely the five least detected (`0.411` to
+  `0.858`) — two sets with no overlap in between. The rank correlation across
+  the eight is `0.70` on the mean margin and `0.71` on the worst cover. Dropping
+  the three smoothing surrogates takes the flagged share from `0.740` to
+  `0.536`. **So this detector largely recognises distortions it has
   seen something like, and the headline should not be read as evidence about a
   genuinely new kind of attack** — a learned inpainting or a diffusion re-render
   would likely be missed.
-  *An earlier version of this bullet quoted a different surrogate and a `+5.2 dB`
-  margin for `motion_blur`, from a metric that took the best PSNR over covers and
-  subtracted the **mean** over covers. That hands a transform which does nothing a
-  margin of about `+6 dB` on this pool, purely because the best cover beats the
-  average one, and the floor grows with the cover count — five of the eight
-  published margins were below it, so a positive margin carried no evidence of
-  similarity at all. The subtraction now happens inside each cover, so an
-  identity transform scores exactly `0.00`, and `draws` now varies the parameters
-  instead of re-running one default setting.*
+  *This metric has been wrong twice, and both versions' numbers are withdrawn.
+  The first took the best PSNR over covers and subtracted the **mean** over
+  covers, handing a transform that does nothing about `+6 dB` purely because the
+  best cover beats the average one. The second fixed that but kept a subtler
+  version of the same mistake: the surrogate side was a max over `draws × draws`
+  surrogate-reserved pairs while the baseline was a max over `draws`, so margins
+  climbed with `draws` on their own. Both are sampling asymmetries dressed as
+  similarity. The subtraction now happens inside each cover **and** pairs each
+  reserved draw with its own best surrogate, so an identity transform scores
+  exactly `0.00` at every `draws` — a property the suite now asserts at
+  `draws` ∈ {1, 2, 3, 6} rather than at one value. Fixing it did not weaken the
+  finding: the margins separate more cleanly than before, and the
+  surrogate/detection split came out exact.*
 * **Both halves of the operating point are published**, because a flagged share
   means nothing without the false-flag rate it was bought at. Transfer to test
   covers is good in four folds of five — 16 of the 25 arm-folds come in at or
@@ -634,11 +652,16 @@ matters for deployment — flagged share at the calibrated threshold `+0.193`.
   known attacks; measured, the mean false-flag rate rises from `0.062` to
   `0.091` and AUROC falls `0.957 → 0.947`. The full pool is kept and both arms
   are published.
-* **The four weakest families are the four no surrogate comes close to**:
-  speckle noise `0.411`, contrast stretch `0.484`, brightness `0.542` and —
-  breaking the pattern — gamma correction `0.823`. No per-family pass mark is
-  claimed: the spread between folds runs from `0.000` to `1.000` on some
-  families, so only the range is meaningful.
+* **The five weakest families are exactly the five no surrogate reproduces on
+  every cover**: speckle noise `0.411`, contrast stretch `0.484`, brightness
+  `0.542`, gamma correction `0.823` and sharpen `0.858`. The three a surrogate
+  does reproduce everywhere sit at `0.922`–`0.939`, with nothing in between —
+  the two sets partition the eight families with no overlap at all. An earlier
+  version of this bullet said "the four weakest are the four no surrogate comes
+  close to" and then had to except gamma correction as "breaking the pattern";
+  it was counting four against a list of five, from the superseded metric. No
+  per-family pass mark is claimed either way: the spread between folds runs from
+  `0.000` to `1.000` on some families, so only the range is meaningful.
 * **Clean images get *less* suspicious — and it is the features that do it, not
   the background class.** The shipped arm flags `15.6 %` of un-attacked images
   from an unseen cover against the published gate's `24.3 %`, and its mean over
@@ -655,8 +678,11 @@ matters for deployment — flagged share at the calibrated threshold `+0.193`.
   fold-0 heavy (`0.556, 0.125, 0.000, 0.000, 0.100`).
 * **It is not wired into PhotoShield, and "it breaks on fold 0" is not the
   reason.** Calibration transfer fails on one cover group in five for *every*
-  arm, and the kept gate fails hardest there: on fold 0 `maxprob_v2` realises a
-  `0.380` false-flag rate against the new arm's `0.265`. So that evidence does
+  arm, and the kept gate fails worse there than the arm being withheld: on fold 0
+  `maxprob_v2` realises a `0.380` false-flag rate against the new arm's `0.265`.
+  (It is not the worst of the five — `background_conditioned_pruned` realises
+  `0.381` — so "the kept gate fails hardest", which an earlier version of this
+  sentence claimed, is a superlative the data does not carry.) So that evidence does
   not discriminate between the two gates and, as far as it goes, favours the arm
   being withheld — an earlier version of this section offered it as a reason to
   keep the gate, which it is not. What does hold back a release is narrower: the
@@ -673,12 +699,17 @@ matters for deployment — flagged share at the calibrated threshold `+0.193`.
   the 27 covers in turn** and re-runs the headline comparison, which is the only
   way to say whether the twin is unusual. It is somewhat unusual: on all three
   headline metrics it sits above the median of that distribution — AUROC shifts
-  by `0.0042` against a median `0.0017`, with 19 of the 26 ordinary covers
-  shifting it less; the matched flagged share by `0.0383` against `0.0376`
-  (14 of 26 less); the deployed flagged share by `0.0347` against `0.0303`
-  (14 of 26 less). It is never the worst, though: the most disruptive ordinary
+  by `0.0042` against a median `0.0016`, with 18 of the 25 ordinary covers
+  shifting it less; the matched flagged share by `0.0383` against `0.0378`
+  (13 of 25 less); the deployed flagged share by `0.0347` against `0.0322`
+  (13 of 25 less). It is never the worst, though: the most disruptive ordinary
   cover shifts those three by `0.0119`, `0.1428` and `0.0818`, two to four times
-  what the twin does. **So the headline does not rest on the twin, but neither is
+  what the twin does. The *other* half of the pair, `cameraman`, is quiet by
+  comparison (`0.0027`, `0.0089`, `0.0061`), so the pair is not symmetric and
+  neither half stands in for the other — both are excluded from the "ordinary"
+  set above, which is why it holds 25 covers and not 26. An earlier version
+  counted `cameraman` among the ordinary covers whose ordinariness this control
+  exists to measure. **So the headline does not rest on the twin, but neither is
   the twin an ordinary cover, and an earlier version of this bullet claimed the
   stronger of the two.** That version compared it against a single control cover
   chosen by a fixed index — which happened to be among the more disruptive of the
@@ -887,7 +918,7 @@ docs/                  IMPROVEMENTS.md (v2/v3), algorithm.md (v1), images/
 scripts/               reproduce_all.sh, worked_example.py, train_classifier.py,
                        build_site.py and browser_check.mjs (build and test the live demo)
 run_photoshield.*      start files for Windows (.bat), macOS (.command) and Linux (.sh)
-tests/                 pytest suite (372 tests)
+tests/                 pytest suite (374 tests)
 results/               generated tables and figures
 ```
 

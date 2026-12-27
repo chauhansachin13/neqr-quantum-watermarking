@@ -33,9 +33,23 @@ BENCH = ROOT / "results" / "classifier" / "benchmark" / "benchmark_summary.json"
 
 
 def main() -> int:
-    if not (OS_DIR / "openset_summary.json").exists() or not BENCH.exists():
+    needed = [
+        OS_DIR / "openset_summary.json",
+        OS_DIR / "openset_false_flags.csv",
+        OS_DIR / "openset_per_fold.csv",
+        BENCH,
+    ]
+    missing = [f for f in needed if not f.exists()]
+    if len(missing) == len(needed):
         print("results files missing - run `qwm openset-benchmark` and `qwm classifier-benchmark` first")
         return 0  # a fresh clone has no results yet; CI's smoke run writes elsewhere
+    if missing:
+        # Some but not all: that is a partial or interrupted run, not a fresh
+        # clone, and skipping would report success having checked nothing.
+        print("results are incomplete, which is not the same as absent:")
+        for f in missing:
+            print(f"  - missing {f.relative_to(ROOT)}")
+        return 1
 
     s = json.loads((OS_DIR / "openset_summary.json").read_text(encoding="utf-8"))
     b = json.loads(BENCH.read_text(encoding="utf-8"))
@@ -47,25 +61,71 @@ def main() -> int:
     tw = s["twin_cover_rank_among_all_drops"]
     fo = b["open_set_cover_disjoint_all_folds"]
 
-    def clean(method: str, cls: str = "no_attack") -> float:
-        return float(ff[(ff.method == method) & (ff.known_class == cls)].flagged_unknown.mean())
+    def clean(method: str, cls: str | None = "no_attack") -> float:
+        """Mean flagged share for one known class, or over all nine when cls is None."""
+        rows_ = ff[ff.method == method]
+        if cls is not None:
+            rows_ = rows_[rows_.known_class == cls]
+        return float(rows_.flagged_unknown.mean())
 
     def fold(method: str, col: str, which: str) -> float:
         rows = pf[pf.method == method]
         return float(rows[rows.fold == 0][col].iloc[0] if which == "first" else rows[rows.fold > 0][col].mean())
 
-    def dj(kind: str, key: str) -> np.ndarray:
+    fs = b["open_set_cover_disjoint_fold_summary"]
+
+    def folds(kind: str, key: str) -> np.ndarray:
+        """The per-fold values, for the claims that are about folds rather than means."""
         return np.array([r[key] for r in fo[kind]])
+
+    def dj(kind: str, key: str, stat: str) -> float:
+        """The mean or spread the command itself wrote.
+
+        An earlier version recomputed these here with ``np.std``, whose default
+        is ddof=0, while every other ``±`` in the same tables is the ddof=1 that
+        ``studies.py`` publishes - so the script was checking the documents
+        against a statistic nothing else in the project used, and would have
+        passed a table mixing the two.
+        """
+        return float(fs[kind][f"{key}_{stat}"])
+
+    # The README names each arm in prose; bind that label to the method key, or
+    # the metrics are not tied to the arm they are attributed to.
+    ROW_LABELS = {
+        "maxprob_v2": "| max-probability, 162-d (the published gate, honestly calibrated) ",
+        "maxprob_conditioned": "| max-probability, cover-conditioned ",
+        "background_v2": "| background class, 162-d ",
+        "background_conditioned": "| **background class, cover-conditioned** ",
+        "background_conditioned_pruned": "| background class, cover-conditioned, pruned pool ",
+    }
+
+    def row(method: str, bold: bool = False) -> str:
+        """A whole README table row for one arm: its label, then its four metrics.
+
+        Built whole and label-first rather than cell by cell. Checking the cells
+        separately binds no number to the arm it is attributed to, so swapping
+        two arms' metrics between rows left every individual check passing while
+        the table said the opposite of the data - verified by doing exactly that
+        swap, which an earlier version of this function did not catch.
+        """
+        x = m[method]
+        b_ = "**" if bold else ""
+        return (
+            f"{ROW_LABELS[method]}"
+            f"| {b_}{x['auroc_mean']:.3f} ± {x['auroc_std']:.3f}{b_} "
+            f"| {b_}{x['tpr_at_fpr_mean']:.3f} ± {x['tpr_at_fpr_std']:.3f}{b_} "
+            f"| {b_}{x['flagged_at_tau_mean']:.3f} @ {x['realised_fpr_at_tau_mean']:.3f}{b_} "
+            f"| {x['closed_set_accuracy_mean']:.3f} |"
+        )
 
     # (document, the string built from the results that must appear in it)
     checks: list[tuple[str, str]] = [
-        # headline arms
-        ("README.md", f"{m['background_conditioned']['auroc_mean']:.3f} ± {m['background_conditioned']['auroc_std']:.3f}"),
-        ("README.md", f"{m['background_conditioned']['tpr_at_fpr_mean']:.3f} ± {m['background_conditioned']['tpr_at_fpr_std']:.3f}"),
-        ("README.md", f"{m['background_conditioned']['flagged_at_tau_mean']:.3f} @ {m['background_conditioned']['realised_fpr_at_tau_mean']:.3f}"),
-        ("README.md", f"{m['maxprob_v2']['auroc_mean']:.3f} ± {m['maxprob_v2']['auroc_std']:.3f}"),
-        ("README.md", f"{m['maxprob_v2']['tpr_at_fpr_mean']:.3f} ± {m['maxprob_v2']['tpr_at_fpr_std']:.3f}"),
-        ("README.md", f"{m['background_v2']['auroc_mean']:.3f} ± {m['background_v2']['auroc_std']:.3f}"),
+        # headline arms - whole rows, so a metric cannot migrate between arms
+        ("README.md", row("maxprob_v2")),
+        ("README.md", row("maxprob_conditioned")),
+        ("README.md", row("background_v2")),
+        ("README.md", row("background_conditioned", bold=True)),
+        ("README.md", row("background_conditioned_pruned")),
         # paired gains
         ("README.md", f"AUROC `+{c[('background_conditioned', 'auroc')]['mean_difference']:.3f}`"),
         ("README.md", f"point `+{c[('background_conditioned', 'tpr_at_fpr')]['mean_difference']:.3f}`"),
@@ -82,23 +142,26 @@ def main() -> int:
         ("README.md", f"`{tw['auroc_gain']['max_other_shift']:.4f}`, `{tw['tpr_at_fpr_gain']['max_other_shift']:.4f}` and `{tw['flagged_at_tau_gain']['max_other_shift']:.4f}`"),
         # clean images, whose attribution was backwards the first time
         ("README.md", f"suspicious\n  (`{clean('maxprob_v2'):.3f} → {clean('background_v2'):.3f}`)"),
-        ("README.md", f"take them to `{clean('maxprob_conditioned'):.3f}`"),
-        ("README.md", f"(`{clean('maxprob_v2', 'no_attack'):.3f}"),
+
+        ("README.md", f"the nine known classes is `{clean('background_conditioned', None):.3f}` against `{clean('maxprob_v2', None):.3f}`"),
+        ("README.md", f"alone take them to `{clean('maxprob_conditioned'):.3f}`"),
         # the deployed regimes, carried over from a stale run the first time
         ("README.md", f"`{fold('background_conditioned', 'flagged_at_tau', 'rest'):.3f} @ {fold('background_conditioned', 'realised_fpr_at_tau', 'rest'):.3f}`"),
         ("README.md", f"`{fold('background_conditioned', 'flagged_at_tau', 'first'):.3f} @ {fold('background_conditioned', 'realised_fpr_at_tau', 'first'):.3f}`"),
-        ("README.md", f"realises a\n  `{fold('maxprob_v2', 'realised_fpr_at_tau', 'first'):.3f}` false-flag rate against the new arm's `{fold('background_conditioned', 'realised_fpr_at_tau', 'first'):.3f}`"),
+        ("README.md", f"realises a `{fold('maxprob_v2', 'realised_fpr_at_tau', 'first'):.3f}` false-flag rate against the new arm's `{fold('background_conditioned', 'realised_fpr_at_tau', 'first'):.3f}`"),
         # item 5's arms, which no command produced until this item measured them
         ("README.md", f"| `{b['open_set_v2']['unseen_rejected'] * 100:.1f} %` |"),
-        ("README.md", f"| `{dj('descriptors_v2', 'unseen_rejected').mean() * 100:.1f} % ± {dj('descriptors_v2', 'unseen_rejected').std() * 100:.1f}` |"),
+        ("README.md", f"| `{dj('descriptors_v2', 'unseen_rejected', 'mean') * 100:.1f} % ± {dj('descriptors_v2', 'unseen_rejected', 'std') * 100:.1f}` |"),
         ("docs/IMPROVEMENTS.md", f"`{b['open_set_v2']['auroc']:.3f}` | `{b['open_set_v2']['unseen_rejected'] * 100:.1f} %`"),
-        ("docs/IMPROVEMENTS.md", f"`{dj('descriptors_v2', 'auroc').mean():.3f} ± {dj('descriptors_v2', 'auroc').std():.3f}` | `{dj('descriptors_v2', 'unseen_rejected').mean() * 100:.1f} % ± {dj('descriptors_v2', 'unseen_rejected').std() * 100:.1f}`"),
-        ("docs/IMPROVEMENTS.md", f"`{dj('descriptors', 'auroc').mean():.3f} ± {dj('descriptors', 'auroc').std():.3f}` | `{dj('descriptors', 'unseen_rejected').mean() * 100:.1f} % ± {dj('descriptors', 'unseen_rejected').std() * 100:.1f}`"),
-        ("CHANGELOG.md", f"`{dj('descriptors_v2', 'auroc').mean():.3f} ± {dj('descriptors_v2', 'auroc').std():.3f}`"),
+        ("docs/IMPROVEMENTS.md", f"`{dj('descriptors_v2', 'auroc', 'mean'):.3f} ± {dj('descriptors_v2', 'auroc', 'std'):.3f}` | `{dj('descriptors_v2', 'unseen_rejected', 'mean') * 100:.1f} % ± {dj('descriptors_v2', 'unseen_rejected', 'std') * 100:.1f}`"),
+        ("docs/IMPROVEMENTS.md", f"`{dj('descriptors', 'auroc', 'mean'):.3f} ± {dj('descriptors', 'auroc', 'std'):.3f}` | `{dj('descriptors', 'unseen_rejected', 'mean') * 100:.1f} % ± {dj('descriptors', 'unseen_rejected', 'std') * 100:.1f}`"),
+        ("CHANGELOG.md", f"`{dj('descriptors_v2', 'auroc', 'mean'):.3f} ± {dj('descriptors_v2', 'auroc', 'std'):.3f}`"),
         # the open-set gate the assistant quotes to users
-        ("qwm/assistant.py", f"`{b['open_set']['auroc']:.3f}` AUROC"),
-        ("qwm/assistant.py", f"`{b['open_set']['unseen_rejected'] * 100:.1f}%` unknown rejection"),
-        ("qwm/assistant.py", f"`{m['background_conditioned']['auroc_mean']:.3f}` and `{m['background_conditioned']['tpr_at_fpr_mean'] * 100:.1f}%`"),
+
+        ("qwm/assistant.py", f"`{b['open_set']['unseen_rejected'] * 100:.1f}%` at `{b['open_set']['auroc']:.3f}` AUROC on a random split"),
+        ("qwm/assistant.py", f"**`{m['background_conditioned']['tpr_at_fpr_mean'] * 100:.1f}%`** of unseen manipulations at **`{m['background_conditioned']['auroc_mean']:.3f}` AUROC**"),
+        ("qwm/assistant.py", f"against `{m['maxprob_v2']['tpr_at_fpr_mean'] * 100:.1f}%` and `{m['maxprob_v2']['auroc_mean']:.3f}`"),
+        ("qwm/assistant.py", f"`{dj('descriptors_v2', 'unseen_rejected', 'mean') * 100:.1f}% ± {dj('descriptors_v2', 'unseen_rejected', 'std') * 100:.1f}` at `{dj('descriptors_v2', 'auroc', 'mean'):.3f}`"),
     ]
 
     def read(doc: str) -> str:
@@ -122,32 +185,69 @@ def main() -> int:
         if text not in body.setdefault(doc, read(doc))
     ]
 
-    # structural claims the prose leans on, which no single number would catch
-    v1, v2 = dj("descriptors", "unseen_rejected"), dj("descriptors_v2", "unseen_rejected")
-    a1, a2 = dj("descriptors", "auroc"), dj("descriptors_v2", "auroc")
-    if int((v2 > v1).sum()) != 4:
-        failures.append(f"write-ups say 162-d flags more unknowns in 4 of 5 cover-disjoint folds; measured {(v2 > v1).sum()}")
-    if int((a2 > a1).sum()) != 5:
-        failures.append(f"write-ups say 162-d scores a higher AUROC in 5 of 5 folds; measured {(a2 > a1).sum()}")
-    if v2[0] >= v1[0]:
-        failures.append("write-ups say fold 0 is the one fold where 162-d flags fewer unknowns; it no longer is")
+    # Structural claims the prose leans on, which no single number would catch.
+    # Each is checked on BOTH sides: that the data says it, and that the document
+    # still says it. An earlier version worded every message "write-ups say X;
+    # measured Y" while reading only the results, so deleting the sentence left
+    # the claim "verified" and the message a guess about what the documents held.
+    v1, v2 = folds("descriptors", "unseen_rejected"), folds("descriptors_v2", "unseen_rejected")
+    a1, a2 = folds("descriptors", "auroc"), folds("descriptors_v2", "auroc")
+    inverting = sorted(int(i) for i in np.flatnonzero(v2 <= v1))
+
+    structural: list[tuple[str, bool, str, str, str]] = [
+        (
+            "162-d flags more unknowns in 4 of 5 cover-disjoint folds",
+            int((v2 > v1).sum()) == 4,
+            f"measured {(v2 > v1).sum()} of 5",
+            "README.md",
+            "flags **more** in 4 of 5",
+        ),
+        (
+            "162-d scores a higher AUROC in 5 of 5 cover-disjoint folds",
+            int((a2 > a1).sum()) == 5,
+            f"measured {(a2 > a1).sum()} of 5",
+            "README.md",
+            "a higher AUROC in 5 of 5",
+        ),
+        (
+            "fold 0 is the single fold that inverts the flagged-share comparison",
+            inverting == [0],
+            f"inverting folds are {inverting}",
+            "README.md",
+            "that fold is the *only* one of the",
+        ),
+        (
+            "the three families clearing zero on every cover are gaussian_blur, rescale, motion_blur",
+            sorted(s["surrogate_closeness_vs_detection"]["families_above_zero_on_every_cover"])
+            == sorted(["gaussian_blur", "rescale", "motion_blur"]),
+            f"measured {s['surrogate_closeness_vs_detection']['families_above_zero_on_every_cover']}",
+            "README.md",
+            "**every one of the 27 covers**",
+        ),
+    ]
+    for claim, data_ok, measured, doc, text in structural:
+        if not data_ok:
+            failures.append(f"structural: {claim} - but {measured}")
+        if text not in body.setdefault(doc, read(doc)):
+            failures.append(f"structural: {doc} no longer states {claim!r} - the claim was edited away, so nothing checks it")
+
+    n_structural = len(structural)
     for method in m:
+        n_structural += 1
         if len(pf[pf.method == method]) != 5:
             failures.append(f"{method}: {len(pf[pf.method == method])} folds, not 5 - the exact p of 0.0625 assumes five")
     for key in ("auroc", "tpr_at_fpr", "flagged_at_tau"):
+        n_structural += 1
         comp = c[("background_conditioned", key)]
         if comp["exact_two_sided_p"] != 0.0625 or comp["folds_favouring_a"] != 5:
-            failures.append(f"{key}: write-ups say 5/5 folds at p = 0.0625; got {comp['folds_favouring_a']}/5 at {comp['exact_two_sided_p']}")
-    above = s["surrogate_closeness_vs_detection"]["families_above_zero_on_every_cover"]
-    if sorted(above) != sorted(["gaussian_blur", "rescale", "motion_blur"]):
-        failures.append(f"write-ups name gaussian_blur, rescale and motion_blur as the three above zero on every cover; got {above}")
+            failures.append(f"{key}: 5/5 folds at p = 0.0625 expected; got {comp['folds_favouring_a']}/5 at {comp['exact_two_sided_p']}")
 
     if failures:
         print(f"{len(failures)} reported number(s) or claim(s) no longer match their source:\n")
         for f in failures:
             print(f"  - {f}")
         return 1
-    print(f"{len(checks)} quoted numbers and 11 structural claims match the committed results.")
+    print(f"{len(checks)} quoted numbers and {n_structural} structural claims match the committed results.")
     return 0
 
 

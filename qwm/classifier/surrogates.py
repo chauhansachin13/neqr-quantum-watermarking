@@ -328,14 +328,26 @@ def surrogate_overlap(
                 for _ in range(draws)
             ]
             reserved[name] = outs
-            clean_ref[name].append(max(psnr(cover, o) for o in outs))
+            # the mean over draws, not the max: the surrogate side below is a max
+            # over the surrogate draws for *each* reserved image, so a max here
+            # too would compare a max over draws with a max over draws x draws
+            clean_ref[name].append(float(np.mean([psnr(cover, o) for o in outs])))
         for sname in SURROGATE_FAMILIES:
             souts = [
                 apply_surrogate(cover, sname, seed=int(rng.integers(0, 2**31 - 1)), **random_surrogate_params(sname, rng))
                 for _ in range(draws)
             ]
             for rname, routs in reserved.items():
-                top_psnr = max(psnr(s, r) for s in souts for r in routs)
+                # Pair each reserved draw with the best surrogate draw for *that*
+                # image, then average.  Taking one max over every (surrogate,
+                # reserved) pair instead would be a max over ``draws ** 2``
+                # samples set against a baseline that is a max over ``draws``,
+                # and that asymmetry grows with ``draws`` - a second floor of
+                # the same kind as the max-vs-mean one this metric already had.
+                # Paired this way an identity surrogate still scores exactly
+                # 0.00 whatever ``draws`` is, because each of its draws equals
+                # the cover and so matches the baseline term exactly.
+                top_psnr = float(np.mean([max(psnr(s, r) for s in souts) for r in routs]))
                 key = (sname, rname)
                 # the subtraction happens inside this cover, never across covers
                 margins.setdefault(key, []).append(top_psnr - clean_ref[rname][-1])
