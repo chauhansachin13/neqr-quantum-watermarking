@@ -264,3 +264,57 @@ def apply_surrogate(image, name: str, seed: int | None = None, **params) -> np.n
     if name in _SEEDED:
         params["seed"] = seed
     return SURROGATE_FAMILIES[name](image, **params)
+
+
+def surrogate_overlap(cover_names: tuple[str, ...] = ("camera", "moon", "coffee"), size: int = 256, draws: int = 3, top: int = 6) -> list[dict]:
+    """How close each surrogate family gets to each reserved family, in effect.
+
+    :func:`check_disjoint` compares *names*, which is necessary and not
+    sufficient: ``box_blur`` and ``gaussian_blur`` are different functions with
+    different parameters that can still produce nearly the same picture.  The
+    study's claim is that what it scores on stays genuinely never-seen, and that
+    claim is about images, not identifiers.
+
+    For every (surrogate, reserved) pair this sweeps both parameter ranges on a
+    few covers and reports the best PSNR between their outputs, against the PSNR
+    between the reserved output and the *clean* cover.  A pair whose ``margin_db``
+    is positive is one where the surrogate lands closer to the reserved attack
+    than doing nothing does, so the background class has seen something like it.
+    Published with the study rather than asserted away.
+    """
+    from qwm.attacks import UNSEEN_ATTACKS, apply_unseen_attack
+    from qwm.data import load_image
+
+    def psnr(a: np.ndarray, b: np.ndarray) -> float:
+        mse = float(np.mean((a.astype(np.float64) - b.astype(np.float64)) ** 2))
+        return 99.0 if mse < 1e-12 else float(10.0 * np.log10(255.0**2 / mse))
+
+    best: dict[tuple[str, str], float] = {}
+    clean_ref: dict[str, list[float]] = {name: [] for name in UNSEEN_ATTACKS}
+    for cover_name in cover_names:
+        cover = load_image(cover_name, size)
+        reserved = {}
+        for name in UNSEEN_ATTACKS:
+            outs = [apply_unseen_attack(cover, name, seed=1000 + d) for d in range(draws)]
+            reserved[name] = outs
+            clean_ref[name].append(max(psnr(cover, o) for o in outs))
+        for sname in SURROGATE_FAMILIES:
+            souts = [apply_surrogate(cover, sname, seed=2000 + d) for d in range(draws)]
+            for rname, routs in reserved.items():
+                top_psnr = max(psnr(s, r) for s in souts for r in routs)
+                key = (sname, rname)
+                best[key] = max(best.get(key, -1.0), top_psnr)
+
+    baseline = {k: float(np.mean(v)) for k, v in clean_ref.items()}
+    rows = [
+        {
+            "surrogate": s,
+            "reserved": r,
+            "best_psnr_db": round(v, 2),
+            "clean_vs_reserved_db": round(baseline[r], 2),
+            "margin_db": round(v - baseline[r], 2),
+        }
+        for (s, r), v in best.items()
+    ]
+    rows.sort(key=lambda d: -d["margin_db"])
+    return rows[:top]

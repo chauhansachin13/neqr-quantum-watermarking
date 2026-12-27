@@ -50,10 +50,10 @@ fi
 # never wired in here, so "re-generates every table and figure" was not true of
 # results/robust, results/recovery, results/ft or results/classifier/openset.
 if [[ "${QUICK:-0}" == "1" ]]; then
-  echo "== v3.3: semi-fragile JPEG survival (quick)";  qwm robust-study --images camera,coins --repeats 1 --out "$OUT/robust"
-  echo "== v3.4: how much self-recovery is left (quick)"; qwm recovery-limit --count 3 --out "$OUT/recovery"
-  echo "== v3.5: fault-tolerant cost (quick)";         qwm ft --physical-errors 1e-3,1e-4 --images 64x64 --out "$OUT/ft"
-  echo "== v3.7: open-set detection (quick)";          qwm openset-benchmark --size 64 --per-class 2 --per-surrogate 1 --per-unknown 1 --covers 6 --jobs 1 --out "$OUT/classifier/openset"
+  echo "== v3.3: semi-fragile JPEG survival (quick)";  qwm robust-study --images camera,coins --out "$OUT/robust_quick"
+  echo "== v3.4: how much self-recovery is left (quick)"; qwm recovery-limit --count 3 --out "$OUT/recovery_quick"
+  echo "== v3.5: fault-tolerant cost (quick)";         qwm ft --physical-errors 1e-3,1e-4 --images 64x64 --out "$OUT/ft_quick"
+  echo "== v3.7: open-set detection (quick)";          qwm openset-benchmark --size 64 --per-class 2 --per-surrogate 1 --per-unknown 1 --covers 6 --jobs 1 --out "$OUT/classifier/openset_quick"
 else
   echo "== v3.3: semi-fragile JPEG survival";          qwm robust-study --out "$OUT/robust" ${EXTRA[@]+"${EXTRA[@]}"}
   echo "== v3.4: how much self-recovery is left";      qwm recovery-limit --count 8 --out "$OUT/recovery"

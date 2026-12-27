@@ -551,12 +551,14 @@ def open_set_study(
         cover_similarity,
         coverage_matrix,
         default_cover_names,
+        drop_cover_control,
         eta_squared_by_cover,
         eta_squared_chance_floor,
         fusion_ablation,
         run_open_set_study,
         view_ablation,
     )
+    from qwm.classifier.surrogates import surrogate_overlap
 
     names = covers if covers is not None else default_cover_names()
     if n_covers is not None:
@@ -585,7 +587,8 @@ def open_set_study(
         cluster_bootstrap(study["per_fold"], a, "maxprob_v2", key=key)
         for a in methods
         if a != "maxprob_v2"
-        for key in ("auroc", "tpr_at_fpr")
+        # flagged_at_tau too: the oracle column must never be the only one compared
+        for key in ("auroc", "tpr_at_fpr", "flagged_at_tau")
     ]
 
     known = data.mask(KNOWN)
@@ -615,6 +618,39 @@ def open_set_study(
         print(f"\n  most correlated cover pair: {twins[0]['a']} / {twins[0]['b']}  r = {twins[0]['pearson_r']:+.3f}")
         print(f"  next                      : {twins[1]['a']} / {twins[1]['b']}  r = {twins[1]['pearson_r']:+.3f}")
 
+    # The twin and a control cover of the same era, so "dropping the twin moves
+    # the headline no more than dropping an unrelated cover" is a measurement.
+    control = []
+    if ablation and twins and len(data.cover_names) > 6:
+        pair = {twins[0]["a"], twins[0]["b"]} & set(data.cover_names)
+        others = [n for n in data.cover_names if n not in pair]
+        if pair and others:
+            control = drop_cover_control(data, (sorted(pair)[0], others[len(others) // 2]), keep=keep, fpr=fpr, seed=seed)
+            if verbose:
+                print("\n  dropping one cover and re-running the headline comparison:")
+                for row in control:
+                    print(
+                        f"    without {row['dropped']:<14s} ({row['n_covers']} covers)  "
+                        f"AUROC gain {row['auroc_gain']:+.4f}  flagged gain {row['tpr_at_fpr_gain']:+.4f}"
+                    )
+
+    # How close each surrogate gets to each reserved family *in effect*, not by
+    # name.  This is the honest limit on "genuinely never-seen".
+    overlap = surrogate_overlap(tuple(data.cover_names[:3]), size, draws=3, top=96)
+    by_reserved: dict[str, dict] = {}
+    for row in overlap:
+        if row["margin_db"] > by_reserved.get(row["reserved"], {"margin_db": -1e9})["margin_db"]:
+            by_reserved[row["reserved"]] = row
+    closest = sorted(by_reserved.values(), key=lambda r: -r["margin_db"])
+    if verbose and closest:
+        print("\n  closest surrogate to each reserved family (PSNR against the clean cover's):")
+        for row in closest:
+            print(
+                f"    {row['reserved']:<18s} <- {row['surrogate']:<14s} "
+                f"{row['best_psnr_db']:6.2f} dB vs {row['clean_vs_reserved_db']:6.2f} clean "
+                f"(margin {row['margin_db']:+6.2f} dB)"
+            )
+
     views = pd.DataFrame(view_ablation(data, keep=keep, fpr=fpr, seed=seed)) if ablation else pd.DataFrame()
     fusions = pd.DataFrame(fusion_ablation(data, keep=keep, fpr=fpr, seed=seed)) if ablation else pd.DataFrame()
     cover_rows = pd.DataFrame(coverage_matrix(data, keep=keep, fpr=fpr, seed=seed, verbose=verbose)) if coverage else pd.DataFrame()
@@ -633,6 +669,8 @@ def open_set_study(
         "counts": data.counts,
         "cover_names": list(data.cover_names),
         "most_correlated_cover_pairs": twins,
+        "drop_cover_control": control,
+        "closest_surrogate_to_each_reserved_family": closest,
         "splits": study["splits"],
         "methods": _open_set_method_summary(per_fold),
         "comparisons_vs_maxprob_v2": comparisons,

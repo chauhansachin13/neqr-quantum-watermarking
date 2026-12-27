@@ -17,9 +17,9 @@ The protocol this replaces could not.  Three defects, all confirmed in the code:
 What this module does instead:
 
 **Three disjoint cover groups per fold.**  Covers are split five ways; the
-held-out group is the test group, and every fourth cover of the remainder
-becomes the calibration group, the stride offset by the fold so that the
-calibration duty rotates instead of landing on the same covers every time.  Knowns
+held-out group is the test group; a contiguous quarter of the remainder,
+rotated by the fold index, becomes the calibration group, so the calibration
+duty walks the pool instead of landing on the same covers every time.  Knowns
 from the fit group train the model, knowns from the calibration group set the
 threshold, knowns from the test group measure the false-flag rate, surrogates
 from the fit group train the background class, and the eight reserved attacks
@@ -32,12 +32,11 @@ the unknown set changes - so they are a *reporting* axis, not forty independent
 trials, and the realised false-flag rate is literally identical across them.
 What pooling them would buy is a p-value that cannot be earned: with five
 paired folds the smallest two-sided signed-rank p is 0.0625, so no threshold
-below that is reachable however large the effect.  (It would not reliably
-narrow the interval - resampling the 40 cells of this study's own data gives an
-interval of the same width for AUROC and a *wider* one for the flagged share,
-because the between-fold variance dominates.  The objection to pooling is that
-it claims independence the design does not have, not that it flatters the
-width.)  :func:`cluster_bootstrap` resamples folds, reports an exact
+below that is reachable however large the effect.  (Measured on this study's own data,
+pooling the 40 cells leaves the AUROC range essentially unchanged and narrows
+the flagged-share range by about 13 %.  So it does flatter the width, but only
+mildly - the objection to pooling is not the size of that effect, it is that
+pooling claims independence the design does not have.)  :func:`cluster_bootstrap` resamples folds, reports an exact
 signed-rank p, and explains why the range it prints is not a confidence
 interval.
 
@@ -383,6 +382,68 @@ def default_cover_names(offline_only: bool = True) -> list[str]:
     return names
 
 
+def without_cover(data: OpenSetData, name: str) -> OpenSetData:
+    """The same corpus with one cover's rows removed and the groups renumbered."""
+    if name not in data.cover_names:
+        raise ValueError(f"{name!r} is not in this corpus; have {list(data.cover_names)}")
+    drop = data.cover_names.index(name)
+    keep_rows = data.groups != drop
+    remaining = [n for i, n in enumerate(data.cover_names) if i != drop]
+    renumber = {old: new for new, old in enumerate(i for i in range(len(data.cover_names)) if i != drop)}
+    return OpenSetData(
+        y=data.y[keep_rows],
+        groups=np.asarray([renumber[int(g)] for g in data.groups[keep_rows]]),
+        kind=data.kind[keep_rows],
+        family=data.family[keep_rows],
+        cover_names=remaining,
+        features={k: v[keep_rows] for k, v in data.features.items()},
+        size=data.size,
+    )
+
+
+def drop_cover_control(
+    data: OpenSetData,
+    covers: tuple[str, ...],
+    method: str = "background_conditioned",
+    baseline: str = "maxprob_v2",
+    keep: float = 0.95,
+    fpr: float = 0.05,
+    seed: int = 42,
+    n_cover_folds: int = 5,
+) -> list[dict]:
+    """Re-run the headline comparison with one cover removed, once per named cover.
+
+    This exists because of a claim that was published before it was measured.
+    The pool contains a near-duplicate pair (see :func:`cover_similarity`), and
+    the stated reason for keeping it was that dropping one moves the headline no
+    more than dropping an unrelated cover does.  That is a control, and a control
+    nobody can run is not evidence, so it runs here and its numbers are written
+    into the study's summary beside the similarity table.
+
+    Removing any cover re-shuffles all five folds, so the rows are *not* a clean
+    ablation of that cover - which is the point: the comparison that matters is
+    between the twin's row and the control cover's row, not between either and
+    the full pool.
+    """
+    rows = []
+    for label in ("none", *covers):
+        subset = data if label == "none" else without_cover(data, label)
+        splits = dual_holdout_splits(subset, n_cover_folds=n_cover_folds, seed=seed)
+        scores: dict[str, list[dict]] = {method: [], baseline: []}
+        for split in splits:
+            for arm in (method, baseline):
+                _, known, unknown, _ = _fit_and_score(subset, split, arm, keep=keep, seed=seed)
+                scores[arm].append(open_set_metrics(known["score"], unknown["score"], tau=known["threshold"], fpr=fpr))
+        row = {"dropped": label, "n_covers": len(subset.cover_names)}
+        for key in ("auroc", "tpr_at_fpr", "flagged_at_tau"):
+            a = float(np.mean([m[key] for m in scores[method]]))
+            b = float(np.mean([m[key] for m in scores[baseline]]))
+            row[f"{key}_{method}"] = a
+            row[f"{key}_gain"] = a - b
+        rows.append(row)
+    return rows
+
+
 def cover_similarity(cover_names: list[str], size: int = 256, top: int = 5) -> list[dict]:
     """The most correlated cover pairs, as a standing check on the disjointness claim.
 
@@ -454,13 +515,18 @@ def dual_holdout_splits(
     for fold, test in enumerate(chunks):
         test_covers = tuple(sorted(int(c) for c in test))
         rest = sorted(int(c) for c in covers if int(c) not in set(test_covers))
-        # Offset the stride by the fold, so the calibration duty rotates.  Taking
-        # ``rest[::calib_every]`` instead would select by position in a fixed
-        # ordering: one cover would set the threshold in four folds out of five
-        # and never train a model, while a third of the pool never calibrated at
-        # all - which is not the exchangeability the fold-level resampling in
-        # :func:`cluster_bootstrap` assumes.
-        calib_covers = tuple(rest[fold % calib_every :: calib_every])
+        # Take a contiguous block of the remainder, rotated by the fold, so the
+        # calibration duty walks the pool.  ``calib_every`` keeps its meaning -
+        # one cover in every ``calib_every`` calibrates - but it is now a block
+        # size rather than a stride.  Measured on the shipped 27-cover pool:
+        # a fixed ``rest[::calib_every]`` had one cover calibrating in 4 folds of
+        # 5 (and never training a model) with 11 covers never calibrating;
+        # offsetting the stride's phase gave 19 covers and a maximum of 3, with
+        # groups of uneven size that can empty on a small pool; this gives 24 of
+        # 27 covers and a maximum of 2, with every group the same size.
+        block = max(1, len(rest) // calib_every)
+        start = (fold * block) % len(rest)
+        calib_covers = tuple(sorted((rest[start:] + rest[:start])[:block]))
         fit_covers = tuple(c for c in rest if c not in set(calib_covers))
         if not fit_covers or not calib_covers:
             raise RuntimeError(f"fold {fold} has an empty fit or calibration group; use more covers")
@@ -596,8 +662,11 @@ def exact_signed_rank_p(diff: np.ndarray) -> float:
 
     No normal approximation and no scipy: with five folds there are 32 patterns,
     so the exact null distribution is cheaper to enumerate than to approximate.
-    Zero differences are dropped, which is the standard Wilcoxon treatment and
-    also the conservative one here.  With ``n`` non-zero differences all of one
+    Zero differences are dropped, which is the standard Wilcoxon treatment.  It
+    is not uniformly conservative - against Pratt's treatment, which keeps them,
+    dropping zeros can report a *smaller* p - but it does raise the attainable
+    floor from ``2**(1-n)`` to ``2**(1-n')`` over the ``n'`` non-zero
+    differences, which is what :func:`cluster_bootstrap` reports.  With ``n`` non-zero differences all of one
     sign the answer is ``2**(1-n)`` - ``0.0625`` at ``n = 5`` - which is the
     floor :func:`cluster_bootstrap` reports as ``smallest_reachable_two_sided_p``.
     """
@@ -661,8 +730,14 @@ def cluster_bootstrap(per_fold: list[dict], a: str, b: str, key: str = "auroc", 
         "folds_favouring_a": int((diff > 0).sum()),
         "folds_favouring_b": int((diff < 0).sum()),
         "folds_tied": int((diff == 0).sum()),
+        "n_nonzero_folds": int(np.count_nonzero(diff)),
         "exact_two_sided_p": exact_signed_rank_p(diff),
-        "smallest_reachable_two_sided_p": float(2.0 ** (1 - len(diff))),
+        # The floor has to be computed from the folds the exact p actually uses.
+        # Taking it from len(diff) advertises a floor a comparison with tied folds
+        # cannot reach, and contradicts the p printed beside it.
+        "smallest_reachable_two_sided_p": (
+            float(2.0 ** (1 - int(np.count_nonzero(diff)))) if np.count_nonzero(diff) else 1.0
+        ),
     }
 
 

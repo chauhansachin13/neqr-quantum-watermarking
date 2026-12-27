@@ -10,6 +10,7 @@ import warnings
 from collections import Counter
 from unittest import mock
 
+import cv2
 import numpy as np
 import pytest
 
@@ -51,14 +52,17 @@ from qwm.classifier.openset_eval import (
     cluster_bootstrap,
     cover_similarity,
     coverage_matrix,
+    drop_cover_control,
     dual_holdout_splits,
     eta_squared_by_cover,
+    eta_squared_chance_floor,
     exact_signed_rank_p,
     fusion_ablation,
     method_matrix,
     open_set_metrics,
     run_open_set_study,
     view_ablation,
+    without_cover,
 )
 from qwm.classifier.surrogates import (
     DUPLICATES_KNOWN_CLASS,
@@ -69,6 +73,7 @@ from qwm.classifier.surrogates import (
     check_disjoint,
     pool_names,
     random_surrogate_params,
+    surrogate_overlap,
 )
 from qwm.data import load_image
 from qwm.watermark.embedding import embed_image
@@ -625,7 +630,10 @@ def test_cli_openset_benchmark_writes_every_output(tmp_path):
     assert set(summary["eta_squared_by_cover"]) >= {"v2_content_110", "conditioned_grids_128"}
 
 
-@pytest.mark.parametrize("bad", [["--keep", "1.5"], ["--fpr", "0"], ["--per-class", "0"], ["--size", "abc"]])
+@pytest.mark.parametrize(
+    "bad",
+    [["--keep", "1.5"], ["--fpr", "0"], ["--per-class", "0"], ["--size", "abc"], ["--jobs", "0"], ["--jobs", "x"]],
+)
 def test_cli_openset_benchmark_refuses_nonsense(bad):
     from qwm.cli import main
 
@@ -666,7 +674,12 @@ def test_the_fused_score_is_measured_against_its_own_two_terms(tmp_path):
         fusion_ablation(data, method="maxprob_v2")
 
     # a corpus survives a round trip to disk with both feature views intact
+    # save() must return a path that exists: np.savez_compressed appends .npz
+    bare = data.save(tmp_path / "corpus_without_a_suffix")
+    assert bare.suffix == ".npz" and bare.exists()
+    assert OpenSetData.load(bare).n_covers == data.n_covers
     path = data.save(tmp_path / "corpus.npz")
+    assert path.exists()
     again = OpenSetData.load(path)
     assert again.n_covers == data.n_covers and again.cover_names == data.cover_names
     assert np.array_equal(again.y, data.y) and np.array_equal(again.kind, data.kind)
@@ -808,7 +821,10 @@ def test_the_rejection_answer_means_what_its_keys_say():
     # confidence is the probability OF the predicted class, not of some other one
     rows = np.arange(len(out["probs"]))
     assert np.allclose(out["confidence"], out["probs"][rows, out["pred_index"]])
-    assert np.all(out["confidence"] >= out["probs"].min(axis=1))
+    # ">= min" is also true of the minimum, so pin the maximum, which is not
+    spread = out["probs"].max(axis=1) - out["probs"].min(axis=1)
+    assert (spread > 1e-9).sum() > len(spread) // 2, "degenerate rows cannot tell max from min"
+    assert np.allclose(out["confidence"], out["probs"].max(axis=1))
     assert np.allclose(out["probs"].sum(axis=1), 1.0)
 
 
@@ -829,7 +845,7 @@ def test_the_bootstrap_reports_the_sign_count_and_an_exact_p_that_a_constant_can
     assert out["folds_favouring_a"] == 3 and out["folds_favouring_b"] == 1 and out["folds_tied"] == 1
     assert "ci_low" not in out and "ci_high" not in out  # it is not a confidence interval
     diffs = np.asarray(out["per_fold_difference"])
-    assert out["resampled_low"] >= diffs.min() and out["resampled_high"] <= diffs.max()
+    assert diffs.tolist() == pytest.approx([0.1, 0.05, -0.02, 0.0, 0.15])
     # it must actually resample: a mean repeated n_boot times also sits inside
     # [min, max], so pin that the range has width and that more spread widens it
     assert out["resampled_high"] > out["resampled_low"]
@@ -846,8 +862,13 @@ def test_the_bootstrap_reports_the_sign_count_and_an_exact_p_that_a_constant_can
         seed=0,
     )
     assert wider["resampled_high"] - wider["resampled_low"] > spread
-    assert out["exact_two_sided_p"] == pytest.approx(exact_signed_rank_p(diffs))
-    assert out["exact_two_sided_p"] > out["smallest_reachable_two_sided_p"]
+    # hand-enumerated, not a self-comparison: the four non-zero differences are
+    # +0.10, +0.05, -0.02, +0.15, whose |d| ranks are 3, 2, 1, 4; W+ = 3+2+4 = 9
+    # against a centre of 5, and 4 of the 16 sign patterns are at least that far
+    assert out["exact_two_sided_p"] == pytest.approx(0.25)
+    assert out["n_nonzero_folds"] == 4
+    # the floor must come from the folds the exact p actually used, not from all 5
+    assert out["smallest_reachable_two_sided_p"] == pytest.approx(0.125)
 
     # all of one sign: the range cannot contain zero, and the exact p hits the floor
     one_sided = [
@@ -859,7 +880,8 @@ def test_the_bootstrap_reports_the_sign_count_and_an_exact_p_that_a_constant_can
     assert agreed["folds_favouring_a"] == 5
     assert agreed["resampled_low"] > 0  # <- the structural point: it cannot contain zero
     assert agreed["exact_two_sided_p"] == pytest.approx(0.0625)
-    assert agreed["exact_two_sided_p"] == pytest.approx(agreed["smallest_reachable_two_sided_p"])
+    assert agreed["n_nonzero_folds"] == 5 and agreed["folds_tied"] == 0
+    assert agreed["smallest_reachable_two_sided_p"] == pytest.approx(0.0625)
     assert agreed["exact_two_sided_p"] > 0.05  # five folds cannot reach significance
 
 
@@ -867,7 +889,7 @@ def test_the_exact_signed_rank_p_agrees_with_scipy():
     """The enumeration replaces scipy here, so check it against scipy where scipy exists."""
     stats = pytest.importorskip("scipy.stats")
     rng = np.random.default_rng(11)
-    for n in (3, 5, 6, 8):
+    for n in range(3, 9):
         for _ in range(6):
             d = rng.normal(size=n)
             mine = exact_signed_rank_p(d)
@@ -911,11 +933,20 @@ def test_the_pool_reports_its_most_correlated_cover_pair():
 
     This pool has one near-duplicate pair, and the study has to keep saying so.
     """
+    # pooling a non-square array would crop to the top-left square in silence
+    with pytest.raises(ValueError, match="square"):
+        anomaly_grid(np.zeros((64, 128), dtype=np.uint8), cells=8)
+
     pairs = cover_similarity(OFFLINE_COVERS[:8], size=64, top=3)
     assert len(pairs) == 3
     assert abs(pairs[0]["pearson_r"]) >= abs(pairs[1]["pearson_r"])
     assert all(p["a"] != p["b"] for p in pairs)
 
+    # cameraman comes from the public mirror; skip rather than redden the build
+    from qwm.data import available_offline
+
+    if not available_offline("cameraman"):
+        pytest.skip("cameraman has not been fetched; the mirror is not this project's")
     twins = cover_similarity(["cameraman", "camera", "moon", "astronaut"], size=64, top=1)
     assert {twins[0]["a"], twins[0]["b"]} == {"cameraman", "camera"}
     assert twins[0]["pearson_r"] > 0.4
@@ -931,3 +962,103 @@ def test_a_corpus_that_is_missing_covers_says_so_instead_of_measuring_fewer():
         with pytest.warns(RuntimeWarning, match="not on disk yet"):
             names = real(offline_only=True)
     assert names == ["camera", "moon"]
+
+
+def test_tied_magnitudes_get_average_ranks_and_scipy_is_not_the_oracle_there():
+    """The tie branch is the one piece of new statistical logic, and scipy cannot judge it.
+
+    ``scipy.stats.wilcoxon(method="exact")`` applies the untied null even when
+    magnitudes tie, and says so nowhere, so these expectations are enumerated by
+    hand instead.
+    """
+    # |d| all equal -> every rank is 2.0, W+ in {0,2,4,6}; observed 2 (one positive),
+    # centre 3, |2-3| = 1, and all 8 patterns are at least 1 away, so p = 1.0
+    assert exact_signed_rank_p(np.array([2.0, -2.0, -2.0])) == pytest.approx(1.0)
+    # |d| = 1,1,2,3,4 -> ranks 1.5,1.5,3,4,5; one negative at rank 1.5
+    assert exact_signed_rank_p(np.array([1.0, -1.0, 2.0, 3.0, 4.0])) == pytest.approx(0.1875)
+    # order must not matter
+    tied = np.array([1.0, -1.0, 2.0, 3.0, 4.0])
+    assert exact_signed_rank_p(tied) == pytest.approx(exact_signed_rank_p(tied[::-1]))
+    assert exact_signed_rank_p(tied) == pytest.approx(exact_signed_rank_p(np.array([3.0, 2.0, -1.0, 4.0, 1.0])))
+    # replacing average ranks with the raw order would change this answer
+    assert exact_signed_rank_p(np.array([1.0, -1.0, 2.0, 3.0, 4.0])) != pytest.approx(0.125)
+
+
+def test_the_background_class_is_actually_down_weighted():
+    """Pinning only ``background_weight_`` let the weighting itself be deleted."""
+    rng = np.random.default_rng(7)
+    y = np.repeat(np.arange(9), 10)
+    X_known = rng.normal(scale=1.5, size=(90, 4)) + y[:, None]
+    # the background has to OVERLAP the knowns, or the forest separates them
+    # perfectly and any weighting gives the same answer
+    X_bg = rng.normal(scale=1.5, size=(900, 4)) + rng.integers(0, 9, 900)[:, None]
+    det = BackgroundOpenSetDetector(seed=0, keep=0.95).fit(X_known, y, X_bg)
+    weighted = det.model_.predict_proba(X_known)[:, det.background_col_].mean()
+
+    from qwm.classifier.openset import N_KNOWN_CLASSES
+
+    unweighted = det._new_estimator()
+    unweighted.fit(np.r_[X_known, X_bg], np.r_[y, np.full(len(X_bg), N_KNOWN_CLASSES)])
+    naive = unweighted.predict_proba(X_known)[:, list(unweighted.classes_).index(N_KNOWN_CLASSES)].mean()
+    assert weighted < naive, f"weighting changed nothing: {weighted:.4f} vs {naive:.4f}"
+    assert det.background_weight_ * len(X_bg) == pytest.approx(len(X_known) / N_KNOWN_CLASSES)
+
+
+def test_the_chance_floor_tracks_the_structure_it_is_a_floor_for():
+    """``eta_squared_chance_floor`` sets the bar the published 0.291 is read against."""
+    rng = np.random.default_rng(4)
+    y = np.repeat(np.arange(4), 24)
+    groups = np.tile(np.repeat(np.arange(8), 3), 4)
+    structured = rng.normal(size=(96, 5)) + groups[:, None] * 6.0
+    noise = rng.normal(size=(96, 5))
+    assert eta_squared_chance_floor(structured, y, groups) < 0.5 * eta_squared_by_cover(structured, y, groups)
+    # with no cover structure the statistic is already at its floor
+    assert eta_squared_by_cover(noise, y, groups) == pytest.approx(eta_squared_chance_floor(noise, y, groups), abs=0.08)
+    # and the floor is the analytic (k-1)/(n-1) of the within-class design
+    assert eta_squared_chance_floor(noise, y, groups) == pytest.approx(7 / 23, abs=0.05)
+
+
+def test_the_anomaly_grid_is_normalised_per_image():
+    """Without the divisor the grid block carries global texture, i.e. cover identity."""
+    rng = np.random.default_rng(2)
+    smooth = np.full((128, 128), 120, dtype=np.uint8)
+    smooth[32:96, 32:96] = 140
+    busy = rng.integers(60, 200, (128, 128)).astype(np.uint8)
+    blurred = tuple(cv2.GaussianBlur(img, (7, 7), 2.0) for img in (smooth, busy))
+    grids = [anomaly_grid(img, cells=8)[:64] for img in blurred]
+    # the residual grid is divided by the image's own mean residual, so both
+    # images' grids live on the same scale however different their texture
+    assert 0.2 < grids[0].mean() / grids[1].mean() < 5.0
+    for g in grids:
+        assert g.mean() == pytest.approx(1.0, abs=0.9)
+
+
+def test_the_near_duplicate_control_runs_and_is_reported_per_metric():
+    """The claim that dropping the twin moves the headline no more than dropping
+    an unrelated cover is a control, and a control nobody can run is not evidence."""
+    data = _study_corpus(n_covers=9, size=64)
+    smaller = without_cover(data, data.cover_names[2])
+    assert len(smaller.cover_names) == len(data.cover_names) - 1
+    assert set(np.unique(smaller.groups)) == set(range(len(smaller.cover_names)))
+    assert len(smaller.y) < len(data.y)
+    assert data.cover_names[2] not in smaller.cover_names
+    with pytest.raises(ValueError, match="not in this corpus"):
+        without_cover(data, "not_a_cover")
+
+    rows = drop_cover_control(data, (data.cover_names[1],), keep=0.95, seed=0, n_cover_folds=3)
+    assert [r["dropped"] for r in rows] == ["none", data.cover_names[1]]
+    assert rows[0]["n_covers"] == 9 and rows[1]["n_covers"] == 8
+    assert all("auroc_gain" in r and "tpr_at_fpr_gain" in r and "flagged_at_tau_gain" in r for r in rows)
+
+
+def test_a_surrogate_that_reproduces_a_reserved_attack_is_measured_not_assumed():
+    """``check_disjoint`` compares names; this compares pictures."""
+    rows = surrogate_overlap(("camera", "moon"), size=64, draws=2, top=96)
+    assert {r["surrogate"] for r in rows} <= set(SURROGATE_FAMILIES)
+    assert {r["reserved"] for r in rows} <= set(UNSEEN_ATTACKS)
+    for r in rows:
+        assert r["margin_db"] == pytest.approx(r["best_psnr_db"] - r["clean_vs_reserved_db"], abs=0.02)
+    assert rows == sorted(rows, key=lambda r: -r["margin_db"])
+    # the smoothing surrogates land closer to the blur families than doing nothing
+    smooth_rows = [r for r in rows if r["surrogate"] in {"box_blur", "bilateral", "nlmeans"} and r["reserved"] == "gaussian_blur"]
+    assert smooth_rows and max(r["margin_db"] for r in smooth_rows) > 3.0

@@ -25,10 +25,13 @@ Why the fusion.  The unknown score is
 where ``P_known`` is renormalised over the nine known columns.  This is an
 *empirically chosen* rule, not a principled one, and it should be read as such:
 ``P(background)`` alone collapses for an unknown attack that sits between a
-known class and the background, and the ``1 - max`` term recovers those; the two
-terms are also anti-correlated by construction, since renormalising strips the
-background mass before the second term is computed.  The study reports what the
-fusion is worth against each term alone, which is the only reason to believe it.
+known class and the background, and the ``1 - max`` term recovers those.  The
+two terms are *not* anti-correlated, which an earlier version of this docstring
+asserted "by construction": measured on this study's folds they run strongly
+together on known samples (``r`` between ``+0.44`` and ``+0.77``) and only
+weakly apart on unknown ones (``-0.05`` to ``-0.24``).  The study reports what
+the fusion is worth against each term alone, which is the only reason to
+believe it.
 
 The reported attack name is always ``argmax`` over the nine known columns, so
 adding the background class never makes the answer "background" - the nine-way
