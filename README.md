@@ -507,11 +507,25 @@ with how it was produced, both confirmed in the code it came from:
 An earlier version of this section listed a third defect — that it rested on one
 fold of five. That is true of the cover-disjoint arm, which takes
 `next(sgkf.split(...))`, and not of the `51.6 %`, which has no fold structure at
-all. Nor is the comparison below like-for-like on features: the `51.6 %` was
-produced with the 137-d `descriptors`, while section 4b's baseline arm uses the
-162-d `descriptors_v2`. Read `0.424` against `51.6 %` as *this protocol, this
-feature set* against *that protocol, that feature set*, and read the arm-by-arm
-table for anything finer.
+all.
+
+The `51.6 %` is also not like-for-like on features: it was produced with the
+137-d `descriptors`, while the baseline arm below uses the 162-d
+`descriptors_v2`. `qwm classifier-benchmark` now measures both gates on both
+feature sets, which separates the two effects — holding the features at 162-d
+and changing only the protocol:
+
+| 162-d `descriptors_v2`, max-probability gate | Flagged unknown |
+|---|---|
+| random split, threshold from the test fold (all 20 covers in training) | `88.4 %` |
+| one held-out cover group, threshold from the test fold | `19.4 %` |
+| 5 rotating folds, threshold from held-out *calibration* covers (`maxprob_v2` below) | `42.4 %` |
+
+So the protocol is worth far more than the features here: the same gate on the
+same vector reads `88.4 %` or `19.4 %` depending only on whether a cover was held
+out. The `42.4 %` in between is not a compromise between them — it is a different
+and harder question, since its threshold comes from covers the model never
+trained on *and* never scores.
 
 The new command fixes the protocol first and only then changes the method. Each
 fold splits the 27 covers into three **disjoint** groups: one trains the model,
