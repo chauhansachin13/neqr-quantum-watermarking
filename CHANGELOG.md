@@ -94,6 +94,11 @@ how much of that is recognising distortions the model has seen something like.
   matrix, disabling each filter on the background class, deleting the tie
   handling in the exact p, and dropping the background sample weights all left
   earlier suites green. Every one of those mutations now fails a test by name.
+  The background-weighting test checks the weights the estimator is *handed*
+  rather than how a forest responds to them: the first version asserted the
+  response and measured 0.3231 against 0.3207 on one CI platform where this
+  machine measured 0.0001 against 0.3207. How sklearn reacts to weights is
+  sklearn'''s contract; what this module owes is handing over the right ones.
 
 ## 3.6.0
 

@@ -13,6 +13,7 @@ from unittest import mock
 import cv2
 import numpy as np
 import pytest
+from sklearn.base import BaseEstimator, ClassifierMixin
 
 from qwm.attacks import ATTACK_NAMES, UNSEEN_ATTACKS, apply_unseen_attack, motion_blur
 from qwm.classifier.conditioned import (
@@ -38,7 +39,12 @@ from qwm.classifier.features import (
     feature_length,
     image_descriptors_v2,
 )
-from qwm.classifier.openset import BackgroundOpenSetDetector, MaxProbOpenSetDetector, _known_columns
+from qwm.classifier.openset import (
+    N_KNOWN_CLASSES,
+    BackgroundOpenSetDetector,
+    MaxProbOpenSetDetector,
+    _known_columns,
+)
 from qwm.classifier.openset_eval import (
     KNOWN,
     METHOD_SPECS,
@@ -993,24 +999,54 @@ def test_tied_magnitudes_get_average_ranks_and_scipy_is_not_the_oracle_there():
     assert exact_signed_rank_p(np.array([1.0, -1.0, 2.0, 3.0, 4.0])) != pytest.approx(0.125)
 
 
+class _WeightSpy(BaseEstimator, ClassifierMixin):
+    """Records exactly what ``fit`` was handed, so the weighting can be checked directly."""
+
+    def __init__(self, seen_weight=None):
+        self.seen_weight = seen_weight
+
+    def fit(self, X, y, sample_weight=None):
+        self.seen_weight_ = None if sample_weight is None else np.asarray(sample_weight, dtype=float).copy()
+        self.classes_ = np.unique(y)
+        self.n_rows_ = len(y)
+        return self
+
+    def predict_proba(self, X):
+        return np.full((len(X), len(self.classes_)), 1.0 / len(self.classes_))
+
+
 def test_the_background_class_is_actually_down_weighted():
-    """Pinning only ``background_weight_`` let the weighting itself be deleted."""
+    """Pinning only ``background_weight_`` let ``sample_weight=`` be deleted from the
+    ``fit`` call while the attribute kept its value, and the suite stayed green.
+
+    This checks the weights the estimator is actually handed rather than how a
+    forest responds to them: an earlier version asserted the response, and the
+    two numbers came out 0.3231 against 0.3207 on one CI platform while this
+    machine measured 0.0001 against 0.3207.  How sklearn reacts to weights is
+    sklearn's contract; what this module owes is handing over the right ones.
+    """
     rng = np.random.default_rng(7)
-    y = np.repeat(np.arange(9), 10)
-    X_known = rng.normal(scale=1.5, size=(90, 4)) + y[:, None]
-    # the background has to OVERLAP the knowns, or the forest separates them
-    # perfectly and any weighting gives the same answer
-    X_bg = rng.normal(scale=1.5, size=(900, 4)) + rng.integers(0, 9, 900)[:, None]
-    det = BackgroundOpenSetDetector(seed=0, keep=0.95).fit(X_known, y, X_bg)
-    weighted = det.model_.predict_proba(X_known)[:, det.background_col_].mean()
+    y = np.repeat(np.arange(N_KNOWN_CLASSES), 10)
+    X_known = rng.normal(size=(len(y), 4))
+    X_bg = rng.normal(size=(900, 4))
 
-    from qwm.classifier.openset import N_KNOWN_CLASSES
+    det = BackgroundOpenSetDetector(estimator=_WeightSpy(), seed=0).fit(X_known, y, X_bg)
+    w = det.model_.seen_weight_
+    assert w is not None, "the estimator was fitted without sample_weight at all"
+    assert det.model_.n_rows_ == len(X_known) + len(X_bg)
+    assert len(w) == len(X_known) + len(X_bg)
+    # every known row counts once ...
+    assert np.all(w[: len(X_known)] == 1.0)
+    # ... and the whole background pool together counts as one known class
+    assert w[len(X_known) :].sum() == pytest.approx(len(X_known) / N_KNOWN_CLASSES)
+    assert np.all(w[len(X_known) :] == pytest.approx(w[len(X_known)]))
+    assert det.background_weight_ == pytest.approx(w[len(X_known)])
+    # the pool is down-weighted, not up-weighted
+    assert w[len(X_known) :].sum() < w[: len(X_known)].sum()
 
-    unweighted = det._new_estimator()
-    unweighted.fit(np.r_[X_known, X_bg], np.r_[y, np.full(len(X_bg), N_KNOWN_CLASSES)])
-    naive = unweighted.predict_proba(X_known)[:, list(unweighted.classes_).index(N_KNOWN_CLASSES)].mean()
-    assert weighted < naive, f"weighting changed nothing: {weighted:.4f} vs {naive:.4f}"
-    assert det.background_weight_ * len(X_bg) == pytest.approx(len(X_known) / N_KNOWN_CLASSES)
+    # and the size of the pool must not change its total say
+    bigger = BackgroundOpenSetDetector(estimator=_WeightSpy(), seed=0).fit(X_known, y, np.r_[X_bg, X_bg])
+    assert bigger.model_.seen_weight_[len(X_known) :].sum() == pytest.approx(w[len(X_known) :].sum())
 
 
 def test_the_chance_floor_tracks_the_structure_it_is_a_floor_for():
