@@ -3,16 +3,24 @@ An open-set evaluation protocol that can see its own failure.
 
 The protocol this replaces could not.  Three defects, all confirmed in the code:
 
-* ``qwm/studies.py`` built the unseen-attack set from **all** covers and then
-  scored it against a forest trained cover-disjoint, so the cell advertised as
-  "unseen cover + unseen attack" was mostly "training cover + unseen attack".
+* ``qwm/studies.py`` built the unseen-attack set from **all** covers
+  (``unseen_attack_samples(covers, ...)``) and scored it against a forest fitted
+  on ``splits["random"]`` - a stratified 80:20 split in which every cover appears
+  in training.  So the headline open-set figure had no held-out cover at all,
+  which is worse than the "mostly training cover" it was first described as.
+  (``splits["cover_disjoint"]`` is a separate arm with its own, much lower,
+  published number.)
 * ``qwm/classifier/benchmark.py::open_set_evaluation`` read the threshold off
-  the test fold.  That number is not available at deployment time, and because
-  confidences are lower on unfamiliar covers it raises the threshold and so
-  *lowers* the reported rejection rate - the published figure is pessimistic for
-  a reason that has nothing to do with the detector.
+  the test fold.  That number is not available at deployment time, and it pins
+  the false-flag rate to its nominal value by construction, which is what hides
+  how calibration transfers.  Which way it then moves the reported *rejection*
+  rate is not systematic: on the shipped pool the oracle threshold sits below the
+  honestly calibrated one in 16 of 25 arm-folds and far above it on fold 0, so
+  the mean difference is a wash.  An earlier version of this docstring read a
+  direction off one run and stated it as the defect; the defect is the pinning.
 * ``benchmark_splits`` took ``next(sgkf.split(...))``: one fold of five, so the
-  whole cover-disjoint story rested on a fifth of the covers with no error bar.
+  cover-disjoint arm rested on a fifth of the covers with no error bar.  This
+  applies to that arm, not to the headline figure above it.
 
 What this module does instead:
 
@@ -32,11 +40,13 @@ the unknown set changes - so they are a *reporting* axis, not forty independent
 trials, and the realised false-flag rate is literally identical across them.
 What pooling them would buy is a p-value that cannot be earned: with five
 paired folds the smallest two-sided signed-rank p is 0.0625, so no threshold
-below that is reachable however large the effect.  (Measured on this study's own data,
-pooling the 40 cells leaves the AUROC range essentially unchanged and narrows
-the flagged-share range by about 13 %.  So it does flatter the width, but only
-mildly - the objection to pooling is not the size of that effect, it is that
-pooling claims independence the design does not have.)  :func:`cluster_bootstrap` resamples folds, reports an exact
+below that is reachable however large the effect.  (Measured on this study's own
+data, pooling the 40 cells narrows the resampled range of the *headline*
+comparison by about a sixth on AUROC and a third on the flagged share.  An
+earlier version of this paragraph gave "essentially unchanged" and "about 13 %",
+which is the average over the four comparison arms and understates the headline
+by roughly 2.5x.  Either way the objection to pooling is not the size of that
+effect, it is that pooling claims independence the design does not have.)  :func:`cluster_bootstrap` resamples folds, reports an exact
 signed-rank p, and explains why the range it prints is not a confidence
 interval.
 
@@ -522,7 +532,7 @@ def dual_holdout_splits(
         # a fixed ``rest[::calib_every]`` had one cover calibrating in 4 folds of
         # 5 (and never training a model) with 11 covers never calibrating;
         # offsetting the stride's phase gave 19 covers and a maximum of 3, with
-        # groups of uneven size that can empty on a small pool; this gives 24 of
+        # groups of uneven size that can empty on a small pool; this gives 21 of
         # 27 covers and a maximum of 2, with every group the same size.
         block = max(1, len(rest) // calib_every)
         start = (fold * block) % len(rest)
@@ -633,6 +643,36 @@ def eta_squared_by_cover(X: np.ndarray, y: np.ndarray, groups: np.ndarray) -> fl
     return float(np.mean([r.mean() for r in ratios]))
 
 
+def spearman_rho(a, b) -> float:
+    """Spearman's rank correlation, with ties given average ranks.
+
+    Here so the write-up can quote a number the command computes rather than one
+    measured by hand once and then left to drift.  Written out rather than taken
+    from scipy because this module stays importable without it.
+    """
+    a = np.asarray(a, dtype=float)
+    b = np.asarray(b, dtype=float)
+    if len(a) != len(b):
+        raise ValueError(f"spearman_rho needs equal lengths, got {len(a)} and {len(b)}")
+    if len(a) < 3:
+        raise ValueError(f"spearman_rho needs at least 3 points, got {len(a)}")
+
+    def ranks(v: np.ndarray) -> np.ndarray:
+        order = np.argsort(v, kind="stable")
+        r = np.empty(len(v), dtype=float)
+        r[order] = np.arange(1, len(v) + 1, dtype=float)
+        for value in np.unique(v):
+            tied = v == value
+            r[tied] = r[tied].mean()
+        return r
+
+    ra, rb = ranks(a), ranks(b)
+    ra -= ra.mean()
+    rb -= rb.mean()
+    denom = float(np.sqrt((ra**2).sum() * (rb**2).sum()))
+    return 0.0 if denom == 0.0 else float((ra * rb).sum() / denom)
+
+
 def eta_squared_chance_floor(X: np.ndarray, y: np.ndarray, groups: np.ndarray, n_permutations: int = 20, seed: int = 0) -> float:
     """What :func:`eta_squared_by_cover` returns when cover identity means nothing.
 
@@ -657,6 +697,11 @@ def eta_squared_chance_floor(X: np.ndarray, y: np.ndarray, groups: np.ndarray, n
     return float(np.mean(draws))
 
 
+EXACT_SIGNED_RANK_MAX_N = 22
+"""Largest ``n`` :func:`exact_signed_rank_p` will enumerate: 2**22 rows is a few
+seconds and about 100 MB; 2**40 is a terabyte."""
+
+
 def exact_signed_rank_p(diff: np.ndarray) -> float:
     """Exact two-sided Wilcoxon signed-rank p, by enumerating all ``2**n`` sign patterns.
 
@@ -674,6 +719,15 @@ def exact_signed_rank_p(diff: np.ndarray) -> float:
     n = len(d)
     if n == 0:
         return 1.0
+    if n > EXACT_SIGNED_RANK_MAX_N:
+        # 2**n sign patterns: at n = 40 that is 10**12 rows and the process dies.
+        # Refusing is right rather than approximating, because this function is
+        # quoted as exact; anything this long is also not a fold-level input.
+        raise ValueError(
+            f"exact_signed_rank_p enumerates 2**n sign patterns and refuses n > {EXACT_SIGNED_RANK_MAX_N}; "
+            f"got {n} non-zero differences. A paired test over that many units is not the fold-level "
+            f"comparison this module makes - check the unit of independence before widening this."
+        )
     magnitude = np.abs(d)
     order = np.argsort(magnitude, kind="stable")
     ranks = np.empty(n, dtype=float)
@@ -710,6 +764,25 @@ def cluster_bootstrap(per_fold: list[dict], a: str, b: str, key: str = "auroc", 
     ``per_fold_difference`` (all five numbers), the sign counts, and
     ``exact_two_sided_p``, which is exact rather than approximate.
     """
+    # This function exists to police the unit of independence, so it must not
+    # accept the one input mistake it exists to prevent.  Handed the per-family
+    # rows that sit right beside per_fold in the study's output, the dict
+    # comprehension below would silently keep whichever family happens to come
+    # last and return a dict shaped exactly like a correct fold-level answer,
+    # n_folds included - quietly dropping 35 of the 40 paired cells.
+    for method in (a, b):
+        rows = [r for r in per_fold if r["method"] == method]
+        seen: set = set()
+        repeated = sorted({r["fold"] for r in rows if r["fold"] in seen or seen.add(r["fold"])})
+        if repeated:
+            extra = sorted(set(rows[0]) - {"method", "fold", key})
+            raise ValueError(
+                f"cluster_bootstrap takes one row per (method, fold); {method!r} has several rows for "
+                f"fold(s) {repeated}. These look like per-family or per-class rows"
+                + (f" (they also carry {extra})" if extra else "")
+                + " - the fold is the unit of independence here, so aggregate to one row per fold first."
+            )
+
     by_fold_a = {r["fold"]: r[key] for r in per_fold if r["method"] == a}
     by_fold_b = {r["fold"]: r[key] for r in per_fold if r["method"] == b}
     folds = sorted(set(by_fold_a) & set(by_fold_b))

@@ -266,7 +266,13 @@ def apply_surrogate(image, name: str, seed: int | None = None, **params) -> np.n
     return SURROGATE_FAMILIES[name](image, **params)
 
 
-def surrogate_overlap(cover_names: tuple[str, ...] = ("camera", "moon", "coffee"), size: int = 256, draws: int = 3, top: int = 6) -> list[dict]:
+def surrogate_overlap(
+    cover_names: tuple[str, ...] = ("camera", "moon", "coffee"),
+    size: int = 256,
+    draws: int = 3,
+    top: int = 6,
+    seed: int = 0,
+) -> list[dict]:
     """How close each surrogate family gets to each reserved family, in effect.
 
     :func:`check_disjoint` compares *names*, which is necessary and not
@@ -275,46 +281,78 @@ def surrogate_overlap(cover_names: tuple[str, ...] = ("camera", "moon", "coffee"
     study's claim is that what it scores on stays genuinely never-seen, and that
     claim is about images, not identifiers.
 
-    For every (surrogate, reserved) pair this sweeps both parameter ranges on a
-    few covers and reports the best PSNR between their outputs, against the PSNR
-    between the reserved output and the *clean* cover.  A pair whose ``margin_db``
-    is positive is one where the surrogate lands closer to the reserved attack
-    than doing nothing does, so the background class has seen something like it.
-    Published with the study rather than asserted away.
+    Each draw samples fresh parameters from the same ranges the corpus itself
+    draws from (:func:`random_surrogate_params`,
+    :func:`qwm.attacks.random_unseen_params`), so this measures the overlap over
+    the ranges actually used rather than at one default setting.  Passing a seed
+    and relying on it was not enough: seven of the eight reserved families and
+    nine of the twelve surrogates ignore it, so every draw was byte-identical
+    and ``draws`` did nothing.
+
+    ``margin_db`` is computed **per cover and then averaged**: for each cover it
+    is the best PSNR between a surrogate output and a reserved output, minus the
+    best PSNR between that same cover and its own reserved outputs.  Doing the
+    subtraction inside the cover matters.  An earlier version took the best over
+    covers and subtracted the *mean* over covers, which hands a transform that
+    does nothing a margin of about ``+6 dB`` on this pool purely because the best
+    cover beats the average one - a floor that grows with the cover count and
+    says nothing about similarity.  With the subtraction inside the cover, a
+    surrogate that reproduces the cover exactly scores ``0.00``.
+
+    A pair whose ``margin_db`` is positive is one where the surrogate lands
+    closer to the reserved attack than doing nothing does, so the background
+    class has seen something like it.  ``margin_db_worst_cover`` is the same
+    quantity on the least favourable cover, because a mean over a handful of
+    covers can be carried by one of them.  All three reported figures are means
+    over the same covers, so they stay coherent with each other: mixing a max
+    over covers with a mean over covers is what put the floor there to begin
+    with.  Published with the study rather than asserted away.
     """
-    from qwm.attacks import UNSEEN_ATTACKS, apply_unseen_attack
+    from qwm.attacks import UNSEEN_ATTACKS, apply_unseen_attack, random_unseen_params
     from qwm.data import load_image
 
     def psnr(a: np.ndarray, b: np.ndarray) -> float:
         mse = float(np.mean((a.astype(np.float64) - b.astype(np.float64)) ** 2))
         return 99.0 if mse < 1e-12 else float(10.0 * np.log10(255.0**2 / mse))
 
-    best: dict[tuple[str, str], float] = {}
+    rng = np.random.default_rng(seed)
+    margins: dict[tuple[str, str], list[float]] = {}
+    best_abs: dict[tuple[str, str], list[float]] = {}
     clean_ref: dict[str, list[float]] = {name: [] for name in UNSEEN_ATTACKS}
     for cover_name in cover_names:
         cover = load_image(cover_name, size)
         reserved = {}
         for name in UNSEEN_ATTACKS:
-            outs = [apply_unseen_attack(cover, name, seed=1000 + d) for d in range(draws)]
+            outs = [
+                apply_unseen_attack(cover, name, seed=int(rng.integers(0, 2**31 - 1)), **random_unseen_params(name, rng))
+                for _ in range(draws)
+            ]
             reserved[name] = outs
             clean_ref[name].append(max(psnr(cover, o) for o in outs))
         for sname in SURROGATE_FAMILIES:
-            souts = [apply_surrogate(cover, sname, seed=2000 + d) for d in range(draws)]
+            souts = [
+                apply_surrogate(cover, sname, seed=int(rng.integers(0, 2**31 - 1)), **random_surrogate_params(sname, rng))
+                for _ in range(draws)
+            ]
             for rname, routs in reserved.items():
                 top_psnr = max(psnr(s, r) for s in souts for r in routs)
                 key = (sname, rname)
-                best[key] = max(best.get(key, -1.0), top_psnr)
+                # the subtraction happens inside this cover, never across covers
+                margins.setdefault(key, []).append(top_psnr - clean_ref[rname][-1])
+                best_abs.setdefault(key, []).append(top_psnr)
 
     baseline = {k: float(np.mean(v)) for k, v in clean_ref.items()}
     rows = [
         {
             "surrogate": s,
             "reserved": r,
-            "best_psnr_db": round(v, 2),
+            "best_psnr_db": round(float(np.mean(best_abs[(s, r)])), 2),
             "clean_vs_reserved_db": round(baseline[r], 2),
-            "margin_db": round(v - baseline[r], 2),
+            "margin_db": round(float(np.mean(v)), 2),
+            "margin_db_worst_cover": round(float(np.min(v)), 2),
+            "n_covers": len(v),
         }
-        for (s, r), v in best.items()
+        for (s, r), v in margins.items()
     ]
     rows.sort(key=lambda d: -d["margin_db"])
     return rows[:top]

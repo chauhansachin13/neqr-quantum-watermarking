@@ -556,6 +556,7 @@ def open_set_study(
         eta_squared_chance_floor,
         fusion_ablation,
         run_open_set_study,
+        spearman_rho,
         view_ablation,
     )
     from qwm.classifier.surrogates import surrogate_overlap
@@ -618,38 +619,89 @@ def open_set_study(
         print(f"\n  most correlated cover pair: {twins[0]['a']} / {twins[0]['b']}  r = {twins[0]['pearson_r']:+.3f}")
         print(f"  next                      : {twins[1]['a']} / {twins[1]['b']}  r = {twins[1]['pearson_r']:+.3f}")
 
-    # The twin and a control cover of the same era, so "dropping the twin moves
-    # the headline no more than dropping an unrelated cover" is a measurement.
+    # "Dropping the twin moves the headline no more than dropping an ordinary
+    # cover" needs a reference distribution, not one arbitrary control: earlier
+    # this compared the twin against a single cover picked by a fixed index,
+    # which happened to be among the most disruptive of the 26, and quoted only
+    # two of the three headline metrics.  Every cover is dropped in turn now, and
+    # the twin's rank in that distribution is reported on all three.
     control = []
+    twin_rank: dict = {}
     if ablation and twins and len(data.cover_names) > 6:
         pair = {twins[0]["a"], twins[0]["b"]} & set(data.cover_names)
-        others = [n for n in data.cover_names if n not in pair]
-        if pair and others:
-            control = drop_cover_control(data, (sorted(pair)[0], others[len(others) // 2]), keep=keep, fpr=fpr, seed=seed)
-            if verbose:
-                print("\n  dropping one cover and re-running the headline comparison:")
-                for row in control:
+        if pair:
+            twin = sorted(pair)[0]
+            control = drop_cover_control(data, tuple(data.cover_names), keep=keep, fpr=fpr, seed=seed)
+            full = next((r for r in control if r["dropped"] == "none"), None)
+            dropped = [r for r in control if r["dropped"] != "none"]
+            if full and dropped:
+                for key in ("auroc_gain", "tpr_at_fpr_gain", "flagged_at_tau_gain"):
+                    shifts = {r["dropped"]: abs(r[key] - full[key]) for r in dropped}
+                    twin_shift = shifts.get(twin)
+                    if twin_shift is None:
+                        continue
+                    others = sorted(v for k, v in shifts.items() if k != twin)
+                    twin_rank[key] = {
+                        "twin": twin,
+                        "twin_shift": round(twin_shift, 4),
+                        "median_other_shift": round(float(np.median(others)), 4),
+                        "max_other_shift": round(float(max(others)), 4),
+                        "ordinary_covers_moving_it_less": int(sum(1 for v in others if v < twin_shift)),
+                        "n_ordinary_covers": len(others),
+                    }
+            if verbose and twin_rank:
+                print(f"\n  dropping each cover in turn and re-running the headline comparison ({len(dropped)} covers):")
+                for key, r in twin_rank.items():
                     print(
-                        f"    without {row['dropped']:<14s} ({row['n_covers']} covers)  "
-                        f"AUROC gain {row['auroc_gain']:+.4f}  flagged gain {row['tpr_at_fpr_gain']:+.4f}"
+                        f"    {key.replace('_gain', ''):<14s} the twin ({r['twin']}) shifts it {r['twin_shift']:.4f}; "
+                        f"{r['ordinary_covers_moving_it_less']} of {r['n_ordinary_covers']} ordinary covers shift it less "
+                        f"(median {r['median_other_shift']:.4f}, worst {r['max_other_shift']:.4f})"
                     )
 
     # How close each surrogate gets to each reserved family *in effect*, not by
     # name.  This is the honest limit on "genuinely never-seen".
-    overlap = surrogate_overlap(tuple(data.cover_names[:3]), size, draws=3, top=96)
+    overlap = surrogate_overlap(tuple(data.cover_names), size, draws=3, top=96, seed=seed)
     by_reserved: dict[str, dict] = {}
     for row in overlap:
         if row["margin_db"] > by_reserved.get(row["reserved"], {"margin_db": -1e9})["margin_db"]:
             by_reserved[row["reserved"]] = row
     closest = sorted(by_reserved.values(), key=lambda r: -r["margin_db"])
     if verbose and closest:
-        print("\n  closest surrogate to each reserved family (PSNR against the clean cover's):")
+        print("\n  closest surrogate to each reserved family (per-cover PSNR margin over doing nothing):")
         for row in closest:
             print(
                 f"    {row['reserved']:<18s} <- {row['surrogate']:<14s} "
                 f"{row['best_psnr_db']:6.2f} dB vs {row['clean_vs_reserved_db']:6.2f} clean "
-                f"(margin {row['margin_db']:+6.2f} dB)"
+                f"(margin {row['margin_db']:+6.2f} dB, worst cover {row['margin_db_worst_cover']:+6.2f})"
             )
+
+    # Does being close to a surrogate predict being caught?  Computed here so the
+    # write-up quotes a number the command prints, not one measured by hand once.
+    overlap_vs_detection: dict = {}
+    if closest and not per_family.empty:
+        caught = per_family[per_family["method"] == "background_conditioned"].groupby("family")["tpr_at_fpr"].mean()
+        pairs = [(r["reserved"], r["margin_db"], r["margin_db_worst_cover"]) for r in closest if r["reserved"] in caught.index]
+        if len(pairs) >= 3:
+            fams = [p[0] for p in pairs]
+            overlap_vs_detection = {
+                "n_families": len(pairs),
+                "n_covers": closest[0]["n_covers"],
+                "spearman_margin_vs_flagged": round(float(spearman_rho([p[1] for p in pairs], [caught[f] for f in fams])), 3),
+                "spearman_worst_cover_vs_flagged": round(float(spearman_rho([p[2] for p in pairs], [caught[f] for f in fams])), 3),
+                "families_above_zero_margin": [p[0] for p in pairs if p[1] > 0.0],
+                "families_above_zero_on_every_cover": [p[0] for p in pairs if p[2] > 0.0],
+            }
+            if verbose:
+                od = overlap_vs_detection
+                print(
+                    f"    closeness vs detection: Spearman {od['spearman_margin_vs_flagged']:+.3f} on the mean margin, "
+                    f"{od['spearman_worst_cover_vs_flagged']:+.3f} on the worst cover "
+                    f"({od['n_families']} families over {od['n_covers']} covers)"
+                )
+                print(
+                    f"    {len(od['families_above_zero_on_every_cover'])} of {od['n_families']} families are closer to a "
+                    f"surrogate than to doing nothing on *every* cover: {', '.join(od['families_above_zero_on_every_cover']) or 'none'}"
+                )
 
     views = pd.DataFrame(view_ablation(data, keep=keep, fpr=fpr, seed=seed)) if ablation else pd.DataFrame()
     fusions = pd.DataFrame(fusion_ablation(data, keep=keep, fpr=fpr, seed=seed)) if ablation else pd.DataFrame()
@@ -670,7 +722,9 @@ def open_set_study(
         "cover_names": list(data.cover_names),
         "most_correlated_cover_pairs": twins,
         "drop_cover_control": control,
+        "twin_cover_rank_among_all_drops": twin_rank,
         "closest_surrogate_to_each_reserved_family": closest,
+        "surrogate_closeness_vs_detection": overlap_vs_detection,
         "splits": study["splits"],
         "methods": _open_set_method_summary(per_fold),
         "comparisons_vs_maxprob_v2": comparisons,

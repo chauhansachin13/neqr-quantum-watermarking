@@ -48,19 +48,42 @@ how much of that is recognising distortions the model has seen something like.
   at the `0.0625` floor, which is above `0.05`.
 - **How much of this is near-duplicate transfer is now measured, not assumed.**
   `check_disjoint()` compares names; new `surrogate_overlap()` compares pictures
-  and reports, per reserved family, the surrogate that comes closest. Three of
-  the eight are nearly reproduced (`rescale` by `box_blur`, `+12.9 dB` closer
-  than the clean cover; `gaussian_blur` by `bilateral`, `+12.3 dB`;
-  `motion_blur` by `bilateral`, `+5.2 dB`) and those three are the three best
-  detected; the rank correlation across the eight is `0.76`. Removing the three
-  smoothing surrogates drops the flagged share `0.740 → 0.536`.
-- **The near-duplicate cover pair is disclosed and its control is run.**
-  `cover_similarity()` reports `cameraman` / `camera` at `r = +0.549` against
-  `|r| ≤ 0.401` for every other pair; new `drop_cover_control()` re-runs the
-  headline without that cover and without an unrelated one, so "dropping the
-  twin moves the headline no more than dropping an ordinary cover" is a
-  measurement (`0.038` against `0.046` of flagged share) rather than an
-  assertion.
+  and reports, per reserved family, the surrogate that comes closest, sweeping
+  the same parameter ranges the corpus draws from. Exactly three of the eight
+  land closer to the attack than doing nothing does, on **every one of the 27
+  covers**: `gaussian_blur` by `box_blur` (`+14.1 dB` mean, `+4.6` worst cover),
+  `rescale` by `box_blur` (`+10.9`, `+3.9`) and `motion_blur` by `box_blur`
+  (`+6.8`, `+0.9`). The other five sit at or below zero. Those three are the
+  three best detected and the rank correlation across the eight is `0.76` on the
+  mean margin and on the worst cover alike (`spearman_rho`, computed by the
+  command). Removing the three smoothing surrogates drops the flagged share
+  `0.740 → 0.536`.
+- **That metric was wrong the first time, and its first numbers are withdrawn.**
+  `margin_db` took the best PSNR over covers and subtracted the *mean* over
+  covers, which hands a transform that does nothing about `+6 dB` on this pool
+  purely because the best cover beats the average one — a floor that grows with
+  the cover count, and that five of the eight published margins sat below. The
+  subtraction now happens inside each cover, so an identity transform scores
+  exactly `0.00`; `best_psnr_db` and `clean_vs_reserved_db` are means over the
+  same covers so the three stay coherent; `draws` now varies the parameters
+  (seven of the eight reserved families and nine of the twelve surrogates ignore
+  `seed`, so every draw had been byte-identical); and the pool is the study's own
+  27 covers rather than the first three.
+- **The near-duplicate cover pair is disclosed, and the twin turns out not to be
+  an ordinary cover.** `cover_similarity()` reports `cameraman` / `camera` at
+  `r = +0.549` against `|r| ≤ 0.401` for every other pair. `drop_cover_control()`
+  now drops **each of the 27 covers in turn**, which is the only way to say
+  whether the twin is unusual, and it is: on all three headline metrics the twin
+  sits above the median of that distribution (AUROC `0.0042` against a median
+  `0.0017`, 19 of 26 ordinary covers shifting it less; matched flagged share
+  `0.0383` against `0.0376`; deployed flagged share `0.0347` against `0.0303`,
+  14 of 26 for both). It is never the worst — the most disruptive ordinary cover
+  shifts those three by `0.0119`, `0.1428` and `0.0818`. So the headline does not
+  rest on the twin, but the earlier claim that the twin moves it *no more than*
+  an ordinary cover was the stronger statement and is withdrawn: it rested on one
+  control cover picked by a fixed index, which happened to be among the more
+  disruptive of the 26, and quoted two of the three metrics while omitting the
+  deployed one on which the twin's margin is widest.
 - **Four results that went against the design they came from**, all reported:
   the cover-conditioned features do *not* transfer their threshold worse than
   the baseline; pruning the five surrogate families that duplicate a known class
@@ -71,11 +94,27 @@ how much of that is recognising distortions the model has seen something like.
   180-d views containing a grid block (`keep_grid` `−0.005` AUROC at 3/5 folds,
   p = `0.8125`; `ratio_grid` `−0.0002` at 3/5, p = `1.0`), so the full vector
   ships because it is the superset, not because the data chose it.
-- **Not wired into PhotoShield.** One cover group in five breaks calibration
-  badly enough to flag a quarter of clean photos (fold 0 realises `0.27`–`0.38`
-  against a nominal `0.05`), which is a worse failure in an app than in a table,
-  and the gain is concentrated on families a surrogate nearly reproduces. The
-  app keeps the max-probability gate; this item is a report.
+- **Not wired into PhotoShield — and "it breaks on fold 0" is not the reason.**
+  Calibration transfer fails on one cover group in five for *every* arm, and the
+  kept gate fails hardest: on fold 0 `maxprob_v2` realises `0.380` against the new
+  arm's `0.265`. That evidence does not discriminate between the gates and, as
+  far as it goes, favours the arm being withheld; an earlier version of this entry
+  offered it as a reason to keep the gate. What does hold back a release is that
+  the advantage is concentrated on the three families a surrogate nearly
+  reproduces, and that nothing here establishes a threshold rule surviving a cover
+  group like fold 0 for either gate.
+- **The provenance of the `51.6 %` it is measured against was wrong in three
+  places.** That figure comes from `splits["random"]` — a stratified 80:20 split
+  with all 20 covers in training, so no held-out cover at all — using the 137-d
+  `descriptors`. Two of the three defects first listed against it (a
+  cover-disjoint forest; one fold of five) belong to `splits["cover_disjoint"]`,
+  a separate arm published at `24.9 %` / AUROC `0.789`. README, CHANGELOG and the
+  module docstring all said otherwise and now agree with the code.
+- **Clean images: the improvement is the features, not the background class.** On
+  the identical 162-d vector the background class alone makes clean images *more*
+  suspicious (`0.243 → 0.258`); the cover-conditioned features alone take them to
+  `0.191`. An earlier version of this entry credited the background class, which
+  is the opposite of what the study's own controlled isolation shows.
 - **A real bug in the shipped server, found by this work's own CI.** A local
   attack picks a donor picture for the splice; the donor came from a download,
   with a *scikit-image* sample as the only fallback — so in the in-browser build,
@@ -88,7 +127,15 @@ how much of that is recognising distortions the model has seen something like.
   in the same order. The security lint is a separate `ruff` invocation from the
   ordinary one and runs *before* the tests; running only the first locally let a
   commit fail every job on every platform on one `S112` with no test executed.
-- **57 tests** in [`tests/test_openset.py`](tests/test_openset.py). Fifteen of
+- **Four more robustness fixes from the same review.** `cluster_bootstrap` now
+  refuses per-family rows instead of silently keeping whichever family came last
+  and returning a fold-shaped answer; `exact_signed_rank_p` refuses an `n` it
+  cannot enumerate rather than being killed at `2**40`; the conditioning no longer
+  *creates* a non-finite coordinate on a near-flat image, where the pseudo-cover
+  is exactly constant and its shape moments are `0/0`; and the calibration
+  rotation's in-code comment said "24 of 27" where the code, the committed splits
+  and all three write-ups say 21.
+- **64 tests** in [`tests/test_openset.py`](tests/test_openset.py). Fifteen of
   them exist because two rounds of adversarial review mutated this module and
   ran the suite: calibrating on the *test* knowns, feeding every arm one feature
   matrix, disabling each filter on the background class, deleting the tie

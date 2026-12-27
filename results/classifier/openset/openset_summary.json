@@ -87,14 +87,134 @@
       "flagged_at_tau_gain": 0.1933333333333334
     },
     {
-      "dropped": "camera",
+      "dropped": "lena",
       "n_covers": 26,
-      "auroc_background_conditioned": 0.9529033564814815,
-      "auroc_gain": 0.06545931927297677,
-      "tpr_at_fpr_background_conditioned": 0.6565277777777778,
-      "tpr_at_fpr_gain": 0.2770833333333334,
-      "flagged_at_tau_background_conditioned": 0.74,
-      "flagged_at_tau_gain": 0.15861111111111104
+      "auroc_background_conditioned": 0.9528673053840878,
+      "auroc_gain": 0.06941094393004121,
+      "tpr_at_fpr_background_conditioned": 0.6556944444444444,
+      "tpr_at_fpr_gain": 0.32736111111111105,
+      "flagged_at_tau_background_conditioned": 0.7859722222222222,
+      "flagged_at_tau_gain": 0.27180555555555563
+    },
+    {
+      "dropped": "baboon",
+      "n_covers": 26,
+      "auroc_background_conditioned": 0.9516589720507544,
+      "auroc_gain": 0.06924196244855962,
+      "tpr_at_fpr_background_conditioned": 0.6381944444444445,
+      "tpr_at_fpr_gain": 0.3290277777777778,
+      "flagged_at_tau_background_conditioned": 0.8005555555555557,
+      "flagged_at_tau_gain": 0.2216666666666668
+    },
+    {
+      "dropped": "peppers",
+      "n_covers": 26,
+      "auroc_background_conditioned": 0.9531234782235941,
+      "auroc_gain": 0.07035693158436229,
+      "tpr_at_fpr_background_conditioned": 0.6440277777777778,
+      "tpr_at_fpr_gain": 0.3290277777777777,
+      "flagged_at_tau_background_conditioned": 0.7801388888888889,
+      "flagged_at_tau_gain": 0.19597222222222221
+    },
+    {
+      "dropped": "barbara",
+      "n_covers": 26,
+      "auroc_background_conditioned": 0.9552261016803841,
+      "auroc_gain": 0.0710745241769547,
+      "tpr_at_fpr_background_conditioned": 0.6648611111111111,
+      "tpr_at_fpr_gain": 0.33319444444444446,
+      "flagged_at_tau_background_conditioned": 0.810138888888889,
+      "flagged_at_tau_gain": 0.2418055555555556
+    },
+    {
+      "dropped": "boat",
+      "n_covers": 26,
+      "auroc_background_conditioned": 0.9526612868655693,
+      "auroc_gain": 0.06805909207818939,
+      "tpr_at_fpr_background_conditioned": 0.6573611111111111,
+      "tpr_at_fpr_gain": 0.31652777777777774,
+      "flagged_at_tau_background_conditioned": 0.7959722222222222,
+      "flagged_at_tau_gain": 0.2301388888888889
+    },
+    {
+      "dropped": "house",
+      "n_covers": 26,
+      "auroc_background_conditioned": 0.953223015260631,
+      "auroc_gain": 0.0703723636831276,
+      "tpr_at_fpr_background_conditioned": 0.6748611111111111,
+      "tpr_at_fpr_gain": 0.3531944444444445,
+      "flagged_at_tau_background_conditioned": 0.8179166666666667,
+      "flagged_at_tau_gain": 0.22555555555555562
+    },
+    {
+      "dropped": "airplane",
+      "n_covers": 26,
+      "auroc_background_conditioned": 0.9534316272290809,
+      "auroc_gain": 0.07332763203017834,
+      "tpr_at_fpr_background_conditioned": 0.6716666666666666,
+      "tpr_at_fpr_gain": 0.3466666666666666,
+      "flagged_at_tau_background_conditioned": 0.7761111111111111,
+      "flagged_at_tau_gain": 0.2352777777777778
+    },
+    {
+      "dropped": "man",
+      "n_covers": 26,
+      "auroc_background_conditioned": 0.9534771090534978,
+      "auroc_gain": 0.06723270318930019,
+      "tpr_at_fpr_background_conditioned": 0.6620833333333334,
+      "tpr_at_fpr_gain": 0.33180555555555563,
+      "flagged_at_tau_background_conditioned": 0.7743055555555556,
+      "flagged_at_tau_gain": 0.18902777777777768
+    },
+    {
+      "dropped": "cameraman",
+      "n_covers": 26,
+      "auroc_background_conditioned": 0.9530663794581619,
+      "auroc_gain": 0.07232060185185196,
+      "tpr_at_fpr_background_conditioned": 0.6580555555555556,
+      "tpr_at_fpr_gain": 0.3243055555555556,
+      "flagged_at_tau_background_conditioned": 0.7663888888888889,
+      "flagged_at_tau_gain": 0.18722222222222207
+    },
+    {
+      "dropped": "lake",
+      "n_covers": 26,
+      "auroc_background_conditioned": 0.9530916066529492,
+      "auroc_gain": 0.07039825531550059,
+      "tpr_at_fpr_background_conditioned": 0.6711111111111111,
+      "tpr_at_fpr_gain": 0.32194444444444437,
+      "flagged_at_tau_background_conditioned": 0.7706944444444443,
+      "flagged_at_tau_gain": 0.18041666666666645
+    },
+    {
+      "dropped": "livingroom",
+      "n_covers": 26,
+      "auroc_background_conditioned": 0.9550303926611796,
+      "auroc_gain": 0.0633933899176955,
+      "tpr_at_fpr_background_conditioned": 0.6838888888888889,
+      "tpr_at_fpr_gain": 0.31277777777777777,
+      "flagged_at_tau_background_conditioned": 0.7656944444444445,
+      "flagged_at_tau_gain": 0.15486111111111123
+    },
+    {
+      "dropped": "walkbridge",
+      "n_covers": 26,
+      "auroc_background_conditioned": 0.9498219950274347,
+      "auroc_gain": 0.07290054869684504,
+      "tpr_at_fpr_background_conditioned": 0.6509722222222223,
+      "tpr_at_fpr_gain": 0.3540277777777779,
+      "flagged_at_tau_background_conditioned": 0.7258333333333333,
+      "flagged_at_tau_gain": 0.1938888888888889
+    },
+    {
+      "dropped": "woman_blonde",
+      "n_covers": 26,
+      "auroc_background_conditioned": 0.9537511359739369,
+      "auroc_gain": 0.06320657578875166,
+      "tpr_at_fpr_background_conditioned": 0.6506944444444445,
+      "tpr_at_fpr_gain": 0.2768055555555556,
+      "flagged_at_tau_background_conditioned": 0.7465277777777777,
+      "flagged_at_tau_gain": 0.19694444444444437
     },
     {
       "dropped": "woman_darkhair",
@@ -105,66 +225,254 @@
       "tpr_at_fpr_gain": 0.26916666666666667,
       "flagged_at_tau_background_conditioned": 0.7590277777777777,
       "flagged_at_tau_gain": 0.1711111111111111
+    },
+    {
+      "dropped": "flowers",
+      "n_covers": 26,
+      "auroc_background_conditioned": 0.9538795010288066,
+      "auroc_gain": 0.07005499828532236,
+      "tpr_at_fpr_background_conditioned": 0.6570833333333332,
+      "tpr_at_fpr_gain": 0.26777777777777767,
+      "flagged_at_tau_background_conditioned": 0.7513888888888889,
+      "flagged_at_tau_gain": 0.19791666666666663
+    },
+    {
+      "dropped": "fruits",
+      "n_covers": 26,
+      "auroc_background_conditioned": 0.9545045867626886,
+      "auroc_gain": 0.0666323731138545,
+      "tpr_at_fpr_background_conditioned": 0.67125,
+      "tpr_at_fpr_gain": 0.2713888888888889,
+      "flagged_at_tau_background_conditioned": 0.755,
+      "flagged_at_tau_gain": 0.2025
+    },
+    {
+      "dropped": "camera",
+      "n_covers": 26,
+      "auroc_background_conditioned": 0.9529033564814815,
+      "auroc_gain": 0.06545931927297677,
+      "tpr_at_fpr_background_conditioned": 0.6565277777777778,
+      "tpr_at_fpr_gain": 0.2770833333333334,
+      "flagged_at_tau_background_conditioned": 0.74,
+      "flagged_at_tau_gain": 0.15861111111111104
+    },
+    {
+      "dropped": "moon",
+      "n_covers": 26,
+      "auroc_background_conditioned": 0.9584203746570645,
+      "auroc_gain": 0.06820451817558304,
+      "tpr_at_fpr_background_conditioned": 0.7213888888888889,
+      "tpr_at_fpr_gain": 0.355,
+      "flagged_at_tau_background_conditioned": 0.7606944444444445,
+      "flagged_at_tau_gain": 0.17722222222222217
+    },
+    {
+      "dropped": "coins",
+      "n_covers": 26,
+      "auroc_background_conditioned": 0.956988683127572,
+      "auroc_gain": 0.06982938957475993,
+      "tpr_at_fpr_background_conditioned": 0.7252777777777778,
+      "tpr_at_fpr_gain": 0.3241666666666667,
+      "flagged_at_tau_background_conditioned": 0.7236111111111112,
+      "flagged_at_tau_gain": 0.15694444444444455
+    },
+    {
+      "dropped": "astronaut",
+      "n_covers": 26,
+      "auroc_background_conditioned": 0.9602254801097393,
+      "auroc_gain": 0.06292221793552788,
+      "tpr_at_fpr_background_conditioned": 0.7245833333333334,
+      "tpr_at_fpr_gain": 0.26333333333333336,
+      "flagged_at_tau_background_conditioned": 0.7337499999999999,
+      "flagged_at_tau_gain": 0.15847222222222213
+    },
+    {
+      "dropped": "coffee",
+      "n_covers": 26,
+      "auroc_background_conditioned": 0.9528362911522634,
+      "auroc_gain": 0.07122346536351176,
+      "tpr_at_fpr_background_conditioned": 0.6923611111111111,
+      "tpr_at_fpr_gain": 0.2544444444444445,
+      "flagged_at_tau_background_conditioned": 0.7023611111111111,
+      "flagged_at_tau_gain": 0.11388888888888893
+    },
+    {
+      "dropped": "chelsea",
+      "n_covers": 26,
+      "auroc_background_conditioned": 0.9524877614883402,
+      "auroc_gain": 0.06781734396433481,
+      "tpr_at_fpr_background_conditioned": 0.6783333333333332,
+      "tpr_at_fpr_gain": 0.20791666666666647,
+      "flagged_at_tau_background_conditioned": 0.7058333333333333,
+      "flagged_at_tau_gain": 0.11152777777777789
+    },
+    {
+      "dropped": "horse",
+      "n_covers": 26,
+      "auroc_background_conditioned": 0.9675121956447187,
+      "auroc_gain": 0.06070704732510279,
+      "tpr_at_fpr_background_conditioned": 0.7681944444444444,
+      "tpr_at_fpr_gain": 0.23666666666666658,
+      "flagged_at_tau_background_conditioned": 0.7877777777777777,
+      "flagged_at_tau_gain": 0.1812499999999999
+    },
+    {
+      "dropped": "clock",
+      "n_covers": 26,
+      "auroc_background_conditioned": 0.9514008487654321,
+      "auroc_gain": 0.06248422496570638,
+      "tpr_at_fpr_background_conditioned": 0.6952777777777778,
+      "tpr_at_fpr_gain": 0.1726388888888888,
+      "flagged_at_tau_background_conditioned": 0.7344444444444445,
+      "flagged_at_tau_gain": 0.11736111111111114
+    },
+    {
+      "dropped": "rocket",
+      "n_covers": 26,
+      "auroc_background_conditioned": 0.9498491941015089,
+      "auroc_gain": 0.06906057098765428,
+      "tpr_at_fpr_background_conditioned": 0.7044444444444445,
+      "tpr_at_fpr_gain": 0.2730555555555557,
+      "flagged_at_tau_background_conditioned": 0.7208333333333334,
+      "flagged_at_tau_gain": 0.13430555555555568
+    },
+    {
+      "dropped": "hubble_deep_field",
+      "n_covers": 26,
+      "auroc_background_conditioned": 0.9544858110425241,
+      "auroc_gain": 0.06813580246913586,
+      "tpr_at_fpr_background_conditioned": 0.7447222222222222,
+      "tpr_at_fpr_gain": 0.2779166666666666,
+      "flagged_at_tau_background_conditioned": 0.6983333333333334,
+      "flagged_at_tau_gain": 0.1497222222222223
+    },
+    {
+      "dropped": "immunohistochemistry",
+      "n_covers": 26,
+      "auroc_background_conditioned": 0.9495516332304526,
+      "auroc_gain": 0.08157923954046642,
+      "tpr_at_fpr_background_conditioned": 0.6719444444444445,
+      "tpr_at_fpr_gain": 0.2936111111111111,
+      "flagged_at_tau_background_conditioned": 0.7090277777777778,
+      "flagged_at_tau_gain": 0.21819444444444447
     }
   ],
+  "twin_cover_rank_among_all_drops": {
+    "auroc_gain": {
+      "twin": "camera",
+      "twin_shift": 0.0042,
+      "median_other_shift": 0.0017,
+      "max_other_shift": 0.0119,
+      "ordinary_covers_moving_it_less": 19,
+      "n_ordinary_covers": 26
+    },
+    "tpr_at_fpr_gain": {
+      "twin": "camera",
+      "twin_shift": 0.0383,
+      "median_other_shift": 0.0376,
+      "max_other_shift": 0.1428,
+      "ordinary_covers_moving_it_less": 14,
+      "n_ordinary_covers": 26
+    },
+    "flagged_at_tau_gain": {
+      "twin": "camera",
+      "twin_shift": 0.0347,
+      "median_other_shift": 0.0303,
+      "max_other_shift": 0.0818,
+      "ordinary_covers_moving_it_less": 14,
+      "n_ordinary_covers": 26
+    }
+  },
   "closest_surrogate_to_each_reserved_family": [
     {
       "surrogate": "box_blur",
-      "reserved": "rescale",
-      "best_psnr_db": 41.23,
-      "clean_vs_reserved_db": 28.35,
-      "margin_db": 12.89
-    },
-    {
-      "surrogate": "bilateral",
       "reserved": "gaussian_blur",
-      "best_psnr_db": 38.58,
-      "clean_vs_reserved_db": 26.26,
-      "margin_db": 12.32
+      "best_psnr_db": 43.25,
+      "clean_vs_reserved_db": 29.14,
+      "margin_db": 14.12,
+      "margin_db_worst_cover": 4.61,
+      "n_covers": 27
     },
     {
-      "surrogate": "bilateral",
+      "surrogate": "box_blur",
+      "reserved": "rescale",
+      "best_psnr_db": 41.17,
+      "clean_vs_reserved_db": 30.28,
+      "margin_db": 10.89,
+      "margin_db_worst_cover": 3.94,
+      "n_covers": 27
+    },
+    {
+      "surrogate": "box_blur",
       "reserved": "motion_blur",
-      "best_psnr_db": 30.63,
-      "clean_vs_reserved_db": 25.38,
-      "margin_db": 5.25
+      "best_psnr_db": 35.4,
+      "clean_vs_reserved_db": 28.59,
+      "margin_db": 6.81,
+      "margin_db_worst_cover": 0.85,
+      "n_covers": 27
     },
     {
       "surrogate": "dropout_blocks",
-      "reserved": "sharpen",
-      "best_psnr_db": 30.96,
-      "clean_vs_reserved_db": 28.9,
-      "margin_db": 2.06
-    },
-    {
-      "surrogate": "dropout_blocks",
-      "reserved": "contrast_stretch",
-      "best_psnr_db": 19.3,
-      "clean_vs_reserved_db": 17.86,
-      "margin_db": 1.44
-    },
-    {
-      "surrogate": "clahe",
       "reserved": "brightness",
-      "best_psnr_db": 19.04,
-      "clean_vs_reserved_db": 18.59,
-      "margin_db": 0.45
+      "best_psnr_db": 21.26,
+      "clean_vs_reserved_db": 21.27,
+      "margin_db": -0.01,
+      "margin_db_worst_cover": -0.09,
+      "n_covers": 27
+    },
+    {
+      "surrogate": "nlmeans",
+      "reserved": "gamma_correction",
+      "best_psnr_db": 20.31,
+      "clean_vs_reserved_db": 20.35,
+      "margin_db": -0.04,
+      "margin_db_worst_cover": -0.19,
+      "n_covers": 27
     },
     {
       "surrogate": "dropout_blocks",
       "reserved": "speckle_noise",
-      "best_psnr_db": 25.93,
-      "clean_vs_reserved_db": 25.76,
-      "margin_db": 0.17
+      "best_psnr_db": 27.57,
+      "clean_vs_reserved_db": 27.62,
+      "margin_db": -0.05,
+      "margin_db_worst_cover": -0.3,
+      "n_covers": 27
     },
     {
       "surrogate": "dropout_blocks",
-      "reserved": "gamma_correction",
-      "best_psnr_db": 19.35,
-      "clean_vs_reserved_db": 19.25,
-      "margin_db": 0.1
+      "reserved": "sharpen",
+      "best_psnr_db": 29.77,
+      "clean_vs_reserved_db": 29.92,
+      "margin_db": -0.16,
+      "margin_db_worst_cover": -1.53,
+      "n_covers": 27
+    },
+    {
+      "surrogate": "nlmeans",
+      "reserved": "contrast_stretch",
+      "best_psnr_db": 19.61,
+      "clean_vs_reserved_db": 21.4,
+      "margin_db": -1.78,
+      "margin_db_worst_cover": -43.87,
+      "n_covers": 27
     }
   ],
+  "surrogate_closeness_vs_detection": {
+    "n_families": 8,
+    "n_covers": 27,
+    "spearman_margin_vs_flagged": 0.762,
+    "spearman_worst_cover_vs_flagged": 0.762,
+    "families_above_zero_margin": [
+      "gaussian_blur",
+      "rescale",
+      "motion_blur"
+    ],
+    "families_above_zero_on_every_cover": [
+      "gaussian_blur",
+      "rescale",
+      "motion_blur"
+    ]
+  },
   "splits": [
     {
       "fold": 0,
@@ -1531,6 +1839,6 @@
       "smallest_reachable_two_sided_p": 0.25
     }
   ],
-  "build_time_s": 28.19039074999455,
-  "study_time_s": 5.115929499996128
+  "build_time_s": 32.623718458999065,
+  "study_time_s": 8.205556375003653
 }

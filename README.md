@@ -55,7 +55,7 @@ Everything runs on classical hardware. No quantum advantage is claimed.
 | Qubits per 2×2 block | 354 / 400 / 400 | **44 / 40 / 41** (keyed: 44 / 45), garbage-free, exact |
 | Behaviour under hardware noise | not studied | Aer noisy simulation on heavy-hex: a block is right in **25 %** of runs at today's p2 ≈ 1e-3; **99 % needs p2 < 1e-5** (error correction) |
 | Attack-type accuracy | 96.56 % (random split, raw pixels) | 99.1 % random split, **86.5 % / 88.9 % on unseen covers**; raw pixels 56 % |
-| Unknown attacks | not studied | **51.6 %** flagged as unknown (AUROC 0.92) — under a protocol [section 4b](#4b-open-set-detection-measured-honestly-qwm-openset-benchmark) re-measures at `0.42 ± 0.29`, where a cover-conditioned background class reaches `0.74 ± 0.24` |
+| Unknown attacks | not studied | **51.6 %** flagged as unknown (AUROC 0.92) — fitted on a random split with every cover in training; under the disjoint-cover protocol of [section 4b](#4b-open-set-detection-measured-honestly-qwm-openset-benchmark) a max-probability gate reaches `0.42 ± 0.29` and a cover-conditioned background class `0.74 ± 0.24` |
 
 The derivations, security argument and full tables are in
 [docs/IMPROVEMENTS.md](docs/IMPROVEMENTS.md). The v1 module-by-module
@@ -471,9 +471,12 @@ patch-rounds, since one failed block is a failed image.
   96.56 %.
 * **Open set:** 8 attacks never seen in training are applied. With a threshold
   that keeps 95 % of known attacks, **51.6 %** of the unseen ones are flagged
-  as unknown (AUROC 0.922). *That protocol takes its threshold from the test
-  fold and draws the unseen attacks from every cover; [section 4b](#4b-open-set-detection-measured-honestly-qwm-openset-benchmark)
-  re-measures the same gate under disjoint cover groups and gets `0.424 ± 0.288`.*
+  as unknown (AUROC 0.922). *That figure takes its threshold from the test fold,
+  draws the unseen attacks from every cover, and is fitted on a random split in
+  which every cover appears in training;
+  [section 4b](#4b-open-set-detection-measured-honestly-qwm-openset-benchmark)
+  measures a max-probability gate under disjoint cover groups and gets
+  `0.424 ± 0.288`.*
 * Look-alikes fool the classifier: Gaussian blur is called *median filter*
   99 % of the time.
 
@@ -481,12 +484,16 @@ patch-rounds, since one failed block is a failed image.
 
 ### 4b. Open-set detection, measured honestly (`qwm openset-benchmark`)
 
-The `51.6 %` above is not a figure anybody could deploy. Three things were
-wrong with how it was produced, all confirmed in the code it came from:
+The `51.6 %` above is not a figure anybody could deploy. Two things were wrong
+with how it was produced, both confirmed in the code it came from:
 
-1. the unseen-attack images were built from **every** cover and then scored
-   against a forest trained cover-disjoint, so the "unseen cover + unseen
-   attack" cell was mostly *training* cover + unseen attack;
+1. the unseen-attack images were built from **every** cover
+   (`unseen_attack_samples(covers, ...)`) and scored against a forest fitted on
+   `splits["random"]` — a stratified 80:20 split in which all 20 covers appear
+   in training. So that figure had **no held-out cover at all**, which is worse
+   than the "mostly training cover" an earlier version of this section called
+   it. (`splits["cover_disjoint"]` is a *separate* arm of the same command,
+   published at `24.9 %` / AUROC `0.789`.)
 2. the threshold was read off the **test fold** — a number that does not exist
    at deployment time. It pins the false-flag rate to its nominal value by
    construction, which is exactly what hides how calibration transfers. Which
@@ -495,8 +502,16 @@ wrong with how it was produced, all confirmed in the code it came from:
    (flagging more there) and far above it on fold 0 (`+0.46`), so the average
    difference is a wash (`+0.004`) that hides a sign flip. An earlier version
    of this section read a direction off one run and stated it as the defect;
-   the defect is the pinning, not the direction;
-3. it rested on **one fold of five**, with no error bar.
+   the defect is the pinning, not the direction.
+
+An earlier version of this section listed a third defect — that it rested on one
+fold of five. That is true of the cover-disjoint arm, which takes
+`next(sgkf.split(...))`, and not of the `51.6 %`, which has no fold structure at
+all. Nor is the comparison below like-for-like on features: the `51.6 %` was
+produced with the 137-d `descriptors`, while section 4b's baseline arm uses the
+162-d `descriptors_v2`. Read `0.424` against `51.6 %` as *this protocol, this
+feature set* against *that protocol, that feature set*, and read the arm-by-arm
+table for anything finer.
 
 The new command fixes the protocol first and only then changes the method. Each
 fold splits the 27 covers into three **disjoint** groups: one trains the model,
@@ -548,16 +563,30 @@ matters for deployment — flagged share at the calibrated threshold `+0.193`.
 * **Much of the gain is near-duplicate transfer, and the study measures how
   much.** `check_disjoint()` compares *names*; `surrogate_overlap()` compares
   pictures, and reports for each reserved family the surrogate that comes
-  closest to reproducing it. Three of the eight are nearly reproduced — `rescale`
-  by `box_blur` (`+12.9 dB` closer than the clean cover), `gaussian_blur` by
-  `bilateral` (`+12.3 dB`), `motion_blur` by `bilateral` (`+5.2 dB`) — and those
-  three are the three best detected (`0.922`–`0.939`). Across the eight families
-  the rank correlation between how close a surrogate gets and how often the
-  family is caught is `0.76`. Dropping the three smoothing surrogates takes the
-  flagged share from `0.740` to `0.536`. **So this detector largely recognises
-  distortions it has seen something like, and the headline should not be read as
-  evidence about a genuinely new kind of attack** — a learned inpainting or a
-  diffusion re-render would likely be missed.
+  closest to reproducing it, sweeping the same parameter ranges the corpus
+  itself draws from. Exactly three of the eight land closer to the attack than
+  doing nothing does, and they do it on **every one of the 27 covers**:
+  `gaussian_blur` by `box_blur` (`+14.1 dB` on average, `+4.6` on its worst
+  cover), `rescale` by `box_blur` (`+10.9`, worst `+3.9`) and `motion_blur` by
+  `box_blur` (`+6.8`, worst `+0.9`). The other five sit at or below zero
+  (`brightness` `−0.01`, `gamma_correction` `−0.04`, `speckle_noise` `−0.05`,
+  `sharpen` `−0.16`, `contrast_stretch` `−1.78`). Those same three are the three
+  best detected, and across the eight families the rank correlation between
+  closeness and catch rate is `0.76` — on the mean margin and on the worst cover
+  alike. Dropping the three smoothing surrogates takes the flagged share from
+  `0.740` to `0.536`. **So this detector largely recognises distortions it has
+  seen something like, and the headline should not be read as evidence about a
+  genuinely new kind of attack** — a learned inpainting or a diffusion re-render
+  would likely be missed.
+  *An earlier version of this bullet quoted a different surrogate and a `+5.2 dB`
+  margin for `motion_blur`, from a metric that took the best PSNR over covers and
+  subtracted the **mean** over covers. That hands a transform which does nothing a
+  margin of about `+6 dB` on this pool, purely because the best cover beats the
+  average one, and the floor grows with the cover count — five of the eight
+  published margins were below it, so a positive margin carried no evidence of
+  similarity at all. The subtraction now happens inside each cover, so an
+  identity transform scores exactly `0.00`, and `draws` now varies the parameters
+  instead of re-running one default setting.*
 * **Both halves of the operating point are published**, because a flagged share
   means nothing without the false-flag rate it was bought at. Transfer to test
   covers is good in four folds of five — 16 of the 25 arm-folds come in at or
@@ -568,7 +597,7 @@ matters for deployment — flagged share at the calibrated threshold `+0.193`.
   in-control folds, and `0.906 @ 0.265` on fold 0.
 * **Where the feature gain comes from, decomposed on the same folds.** Dropping
   the 110 content coordinates is worth `+0.015` AUROC (5/5 folds) and adding the
-  ratio and grid blocks `+0.023` (5/5), for `+0.037` together. So the grids are
+  ratio and grid blocks `+0.023` (5/5), for `+0.038` together. So the grids are
   the larger half but not the whole story. The η² of cover identity is `0.291`
   for the two grids against `0.666` for the 52 distortion coordinates that were
   *kept* — higher than the `0.578` of the content coordinates that were dropped —
@@ -588,26 +617,51 @@ matters for deployment — flagged share at the calibrated threshold `+0.193`.
   breaking the pattern — gamma correction `0.823`. No per-family pass mark is
   claimed: the spread between folds runs from `0.000` to `1.000` on some
   families, so only the range is meaningful.
-* **The background class makes clean images *less* suspicious, not more.** At the
-  deployed threshold `15.6 %` of un-attacked images from an unseen cover are
-  flagged against the published gate's `24.3 %`, and the mean over the nine known
-  classes is `0.062` against `0.110`. `no_attack` is still the worst of the nine
-  for both arms (lowest closed-set accuracy, `0.917` and `0.864`) and still
-  fold-0 heavy (`0.556, 0.125, 0.000, 0.000, 0.100`). It is **not** wired into
-  PhotoShield anyway: one cover group in five breaks calibration badly enough to
-  flag a quarter of clean photos, which is a worse failure in an app than in a
-  table, and the gain is concentrated on families a surrogate nearly reproduces.
-  The app keeps the max-probability gate; this item is a report, not a release.
-* **Disjoint cover *indices* are not disjoint pictures, so the pool is checked
-  and the check is published.** `cover_similarity()` runs with every study; the
-  top pair is `cameraman` / `camera` at `r = +0.549`, two frames of the same
-  photograph arriving from two different image sets, against `|r| ≤ 0.401` for
-  every other pair. `drop_cover_control()` then re-runs the headline with that
-  cover removed and with an unrelated cover removed, so the reason for keeping
-  the pair is a measurement rather than an assertion: dropping the twin costs
-  `0.004` AUROC and `0.038` flagged share, dropping the unrelated `woman_darkhair`
-  costs `0.007` and `0.046` — removing any cover re-shuffles all five folds, and
-  the twin moves the headline no more than an ordinary cover does.
+* **Clean images get *less* suspicious — and it is the features that do it, not
+  the background class.** The shipped arm flags `15.6 %` of un-attacked images
+  from an unseen cover against the published gate's `24.3 %`, and its mean over
+  the nine known classes is `0.062` against `0.110`. But the two arms differ in
+  *two* ways, and the study contains the controlled isolation. On the identical
+  162-d vector the background class alone makes clean images **more** suspicious
+  (`0.243 → 0.258`); the cover-conditioned features alone take them to `0.191`.
+  On the mean over all nine classes the background class does help a little
+  (`0.110 → 0.097`) but still less than the features do (`→ 0.080`). *An earlier
+  version of this bullet credited the clean-image improvement to the background
+  class, which is the opposite of what its own controlled comparison shows.*
+  `no_attack` remains the worst of the nine for every arm (lowest closed-set
+  accuracy, `0.917` for the shipped arm against `0.864` for the gate) and still
+  fold-0 heavy (`0.556, 0.125, 0.000, 0.000, 0.100`).
+* **It is not wired into PhotoShield, and "it breaks on fold 0" is not the
+  reason.** Calibration transfer fails on one cover group in five for *every*
+  arm, and the kept gate fails hardest there: on fold 0 `maxprob_v2` realises a
+  `0.380` false-flag rate against the new arm's `0.265`. So that evidence does
+  not discriminate between the two gates and, as far as it goes, favours the arm
+  being withheld — an earlier version of this section offered it as a reason to
+  keep the gate, which it is not. What does hold back a release is narrower: the
+  measured advantage is concentrated on the three families a surrogate nearly
+  reproduces, and nothing here establishes a threshold rule that survives a
+  cover group like fold 0 for *either* gate. The app keeps the max-probability
+  gate because this item is a report and changing a shipped gate needs that
+  question settled, not because the measurement prefers it.
+* **Disjoint cover *indices* are not disjoint pictures, so the pool is checked,
+  and the twin is not an unremarkable cover.** `cover_similarity()` runs with
+  every study; the top pair is `cameraman` / `camera` at `r = +0.549`, two frames
+  of the same photograph arriving from two different image sets, against
+  `|r| ≤ 0.401` for every other pair. `drop_cover_control()` then drops **each of
+  the 27 covers in turn** and re-runs the headline comparison, which is the only
+  way to say whether the twin is unusual. It is somewhat unusual: on all three
+  headline metrics it sits above the median of that distribution — AUROC shifts
+  by `0.0042` against a median `0.0017`, with 19 of the 26 ordinary covers
+  shifting it less; the matched flagged share by `0.0383` against `0.0376`
+  (14 of 26 less); the deployed flagged share by `0.0347` against `0.0303`
+  (14 of 26 less). It is never the worst, though: the most disruptive ordinary
+  cover shifts those three by `0.0119`, `0.1428` and `0.0818`, two to four times
+  what the twin does. **So the headline does not rest on the twin, but neither is
+  the twin an ordinary cover, and an earlier version of this bullet claimed the
+  stronger of the two.** That version compared it against a single control cover
+  chosen by a fixed index — which happened to be among the more disruptive of the
+  26 — and quoted only two of the three headline metrics, omitting the deployed
+  one on which the twin's margin is widest.
 * **Which view to ship is not something five folds can decide.** Against the
   232-d vector on the same folds, the 180-d `keep_grid` differs by `−0.005`
   AUROC (3 of 5 folds favour it, exact p = `0.8125`) and `ratio_grid` by
@@ -811,7 +865,7 @@ docs/                  IMPROVEMENTS.md (v2/v3), algorithm.md (v1), images/
 scripts/               reproduce_all.sh, worked_example.py, train_classifier.py,
                        build_site.py and browser_check.mjs (build and test the live demo)
 run_photoshield.*      start files for Windows (.bat), macOS (.command) and Linux (.sh)
-tests/                 pytest suite (365 tests)
+tests/                 pytest suite (372 tests)
 results/               generated tables and figures
 ```
 

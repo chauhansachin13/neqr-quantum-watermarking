@@ -413,56 +413,66 @@ v3 addresses the major structural, algorithmic, and quantum-simulation gaps left
    Adding 25 multi-domain descriptors (8×8 2D-DCT spectral energy ratios, H/V and diagonal gradient anisotropy, multiplicative dark-vs-bright noise floor, unsharp overshoot, histogram zero-gaps, quantiles, and bit-plane lag-2 correlations) boosts unseen-attack open-set AUROC (Random Forest across all default covers) from `0.884` to **`0.930`**, increasing open-set rejection at 95 % in-distribution acceptance from **`34.4 %` to `56.6 %`**, while raising cover-disjoint RF accuracy from `97.64 %` to **`99.21 %`**.
 
 6. **Cover-Conditioned Open-Set Detection Under Disjoint Fit / Calibrate / Test Cover Groups (`conditioned`, `BackgroundOpenSetDetector`, `qwm openset-benchmark`)**:
-   The figures in item 5 are measured under the **original** open-set protocol, in
-   which the threshold is taken from the test fold, the unseen-attack images are
-   drawn from every cover, and one of five `StratifiedGroupKFold` folds is used.
    Under a protocol where each of five folds splits the 27 covers into three
    disjoint groups - one fits, a second sets the threshold, a third is scored,
    with the calibration duty rotating so 21 of the 27 covers take a turn and none
-   does it more than twice - the same `descriptors_v2` + max-probability gate
-   measures **AUROC `0.888 +- 0.064` and `0.424 +- 0.288`** of unknown attacks
-   flagged at a matched 5 % false-flag rate, so item 5's `0.930` / `56.6 %` are
-   not comparable with anything below and should be read only against each other.
-   Replacing the 110 content coordinates of `descriptors_v2` with a signed bounded
-   comparison against a pseudo-cover and two 8x8 grids (232-d `conditioned`), and
-   adding a tenth "none of these" class trained on 12 surrogate families, raises
-   this to **AUROC `0.957 +- 0.043`** and **`0.740 +- 0.235`** flagged, a paired
-   gain of `+0.070` AUROC and `+0.315` flagged with 5 of 5 folds favouring it on
-   both - and, at the honestly calibrated threshold rather than the matched one,
-   `+0.193` flagged, also 5 of 5. Closed-set accuracy goes `0.960 -> 0.974` and
-   the mean false-flag rate over the nine known classes falls `0.110 -> 0.062`.
+   does it more than twice - `descriptors_v2` plus a max-probability gate measures
+   **AUROC `0.888 +- 0.064`** and **`0.424 +- 0.288`** of unknown attacks flagged
+   at a matched 5 % false-flag rate. Replacing the 110 content coordinates of
+   `descriptors_v2` with a signed bounded comparison against a pseudo-cover and two
+   8x8 grids (232-d `conditioned`), and adding a tenth "none of these" class
+   trained on 12 surrogate families, raises this to **AUROC `0.957 +- 0.043`** and
+   **`0.740 +- 0.235`** flagged, a paired gain of `+0.070` AUROC and `+0.315`
+   flagged with 5 of 5 folds favouring it on both - and, at the honestly calibrated
+   threshold rather than the matched one, `+0.193` flagged, also 5 of 5. Closed-set
+   accuracy goes `0.960 -> 0.974`.
    The `+-` figures are the spread between folds, not confidence intervals, and
    the "matched 5 %" column takes its threshold from the test knowns - an ROC
-   operating point for comparing arms, not a deployable setting; the deployed
-   pair is `0.684` flagged at a realised `0.062`.
+   operating point for comparing arms, not a deployable setting; the deployed pair
+   is `0.684` flagged at a realised `0.062`.
+   **These are not comparable with item 5's open-set figures and no comparison is
+   offered.** Item 5's `0.930` / `56.6 %` were measured on a random split across
+   all default covers, do not appear in any committed results file, and do not
+   reproduce at this commit; an earlier version of this entry described them as
+   coming from one `StratifiedGroupKFold` fold and used them as the baseline this
+   item improves on, which was wrong twice over.
    **No p below `0.0625` is reachable and none is claimed.** Within a fold the
    eight reserved families share a model, a threshold and a known test set, so
    5 x 8 is five trials; the exact two-sided signed-rank p of all three headline
-   comparisons is `0.0625`, the floor for five paired folds, which is above
-   `0.05`. An earlier version of this entry quoted a 95 % bootstrap CI; that was
-   an error caught in adversarial review, because a percentile bootstrap of a
-   mean over five values cannot contain zero once they share a sign and has about
-   `0.84` coverage at n = 5.
+   comparisons is `0.0625`, the floor for five paired folds, which is above `0.05`.
+   An earlier version of this entry quoted a 95 % bootstrap CI; that was an error
+   caught in adversarial review, because a percentile bootstrap of a mean over
+   five values cannot contain zero once they share a sign and has about `0.84`
+   coverage at n = 5.
    **How much of the gain is near-duplicate transfer is measured.**
-   `surrogate_overlap()` compares pictures rather than names and finds that three
-   of the eight reserved families are nearly reproduced by a smoothing surrogate
-   (`rescale` by `box_blur` at `+12.9 dB` closer than the clean cover,
-   `gaussian_blur` by `bilateral` at `+12.3 dB`, `motion_blur` by `bilateral` at
-   `+5.2 dB`); those three are the three best detected, the rank correlation
-   across the eight families is `0.76`, and removing the three smoothing
-   surrogates drops the flagged share `0.740 -> 0.536`. The detector largely
-   recognises distortions it has seen something like.
-   Four measured results contradict the design this work came from and are
-   reported as such: the conditioned features do *not* transfer their threshold
-   worse than the baseline; pruning the five surrogate families that duplicate a
-   known class makes false alarms *worse* (`0.062 -> 0.091`) and costs `0.010`
-   AUROC; the 52 kept distortion coordinates are *more* cover-determined
-   (eta^2 `0.666` against a measured chance floor of `0.081`) than the 110 content
-   coordinates dropped (`0.578`), though dropping them still earns `+0.015` AUROC
-   on 5 of 5 folds; and five folds cannot choose between the 232-d vector and the
-   two 180-d views that contain a grid block, so the full vector ships because it
-   is the superset rather than because the data chose it.
+   `surrogate_overlap()` compares pictures rather than names, over the same
+   parameter ranges the corpus draws from, and finds exactly three of the eight
+   reserved families closer to a surrogate than to doing nothing on every one of
+   the 27 covers: `gaussian_blur` by `box_blur` (`+14.1 dB` mean, `+4.6` worst
+   cover), `rescale` by `box_blur` (`+10.9`, `+3.9`) and `motion_blur` by
+   `box_blur` (`+6.8`, `+0.9`). The other five sit at or below zero. Those three
+   are the three best detected, the rank correlation across the eight families is
+   `0.76`, and removing the three smoothing surrogates drops the flagged share
+   `0.740 -> 0.536`. The detector largely recognises distortions it has seen
+   something like. (The first version of this metric subtracted a mean over covers
+   from a max over covers, which gives a do-nothing transform about `+6 dB` on this
+   pool; those numbers are withdrawn.)
+   Measured results that contradict the design this work came from, reported as
+   such: pruning the five surrogate families that duplicate a known class makes
+   false alarms *worse* (`0.062 -> 0.091`) and costs `0.010` AUROC; the 52 kept
+   distortion coordinates are *more* cover-determined (eta^2 `0.666` against a
+   measured chance floor of `0.081`) than the 110 content coordinates dropped
+   (`0.578`), though dropping them still earns `+0.015` AUROC on 5 of 5 folds;
+   five folds cannot choose between the 232-d vector and the two 180-d views that
+   contain a grid block; on clean images specifically the background class *alone*
+   is worse than the baseline (`0.243 -> 0.258`, the gain there being the
+   conditioned features); and the twin cover `camera` sits above the median of the
+   leave-one-cover-out distribution on all three headline metrics, so the pool's
+   one near-duplicate pair is not an ordinary pair, though it is never the most
+   disruptive cover either.
    Calibration transfers to four cover groups of five (16 of 25 arm-folds at or
    below the nominal 5 %, median `0.022`) and fails on one (fold 0, `0.27`-`0.38`
-   for every arm), which is why PhotoShield keeps the max-probability gate and
-   this work is reported rather than shipped.
+   for every arm, the kept max-probability gate worst of all at `0.380`). That is
+   why this work is reported rather than shipped: not because the measurement
+   prefers the gate PhotoShield keeps, but because nothing here establishes a
+   threshold rule that survives a cover group like fold 0 for either of them.

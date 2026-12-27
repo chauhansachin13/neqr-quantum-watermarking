@@ -46,6 +46,7 @@ from qwm.classifier.openset import (
     _known_columns,
 )
 from qwm.classifier.openset_eval import (
+    EXACT_SIGNED_RANK_MAX_N,
     KNOWN,
     METHOD_SPECS,
     SURROGATE,
@@ -67,6 +68,7 @@ from qwm.classifier.openset_eval import (
     method_matrix,
     open_set_metrics,
     run_open_set_study,
+    spearman_rho,
     view_ablation,
     without_cover,
 )
@@ -1102,8 +1104,147 @@ def test_a_surrogate_that_reproduces_a_reserved_attack_is_measured_not_assumed()
     assert {r["surrogate"] for r in rows} <= set(SURROGATE_FAMILIES)
     assert {r["reserved"] for r in rows} <= set(UNSEEN_ATTACKS)
     for r in rows:
+        # all three figures are means over the same covers, so they stay coherent -
+        # mixing a max over covers with a mean over covers is what put a +6 dB floor
+        # in margin_db in the first place
         assert r["margin_db"] == pytest.approx(r["best_psnr_db"] - r["clean_vs_reserved_db"], abs=0.02)
+        assert r["margin_db_worst_cover"] <= r["margin_db"] + 1e-9
     assert rows == sorted(rows, key=lambda r: -r["margin_db"])
     # the smoothing surrogates land closer to the blur families than doing nothing
     smooth_rows = [r for r in rows if r["surrogate"] in {"box_blur", "bilateral", "nlmeans"} and r["reserved"] == "gaussian_blur"]
     assert smooth_rows and max(r["margin_db"] for r in smooth_rows) > 3.0
+
+
+def test_the_overlap_margin_has_no_floor_for_a_transform_that_does_nothing():
+    """``margin_db`` used to be a max over covers minus a *mean* over covers.
+
+    That hands an identity transform about ``+6 dB`` on this pool purely because
+    the best cover beats the average one, and the floor grows with the cover
+    count - so a positive margin carried no evidence of similarity at all.  Five
+    of the eight published margins sat below that floor.
+    """
+    import qwm.classifier.surrogates as S
+
+    real_families, real_apply, real_params = S.SURROGATE_FAMILIES, S.apply_surrogate, S.random_surrogate_params
+    try:
+        S.SURROGATE_FAMILIES = ("identity",)
+        S.apply_surrogate = lambda img, name, **kw: img.copy()
+        S.random_surrogate_params = lambda name, rng: {}
+        rows = S.surrogate_overlap(OFFLINE_COVERS[:3], size=64, draws=2, top=96)
+    finally:
+        S.SURROGATE_FAMILIES, S.apply_surrogate, S.random_surrogate_params = real_families, real_apply, real_params
+
+    assert len(rows) == len(UNSEEN_ATTACKS)
+    for r in rows:
+        assert r["margin_db"] == pytest.approx(0.0, abs=1e-9), f"{r['reserved']} floor {r['margin_db']}"
+        assert r["margin_db_worst_cover"] == pytest.approx(0.0, abs=1e-9)
+        assert r["n_covers"] == 3
+
+
+def test_each_overlap_draw_really_draws_different_parameters():
+    """``draws`` was a no-op: seven of the eight reserved families and nine of the
+    twelve surrogates ignore ``seed``, so every draw was byte-identical and the
+    overlap was measured at one default setting, not over the corpus's ranges."""
+    from qwm.attacks import apply_unseen_attack, random_unseen_params
+
+    # at 64 px clahe's clip limit saturates and adjacent draws collide, which is a
+    # property of the image size, not of the parameter plumbing
+    cover = load_image(OFFLINE_COVERS[0], 128)
+    rng = np.random.default_rng(0)
+    for name in UNSEEN_ATTACKS:
+        outs = [apply_unseen_attack(cover, name, seed=int(rng.integers(0, 2**31 - 1)), **random_unseen_params(name, rng)) for _ in range(4)]
+        assert any(not np.array_equal(outs[0], o) for o in outs[1:]), f"{name} is identical across parameter draws"
+    for name in SURROGATE_FAMILIES:
+        outs = [apply_surrogate(cover, name, seed=int(rng.integers(0, 2**31 - 1)), **random_surrogate_params(name, rng)) for _ in range(4)]
+        assert any(not np.array_equal(outs[0], o) for o in outs[1:]), f"{name} is identical across parameter draws"
+
+
+def test_cluster_bootstrap_refuses_the_one_input_it_exists_to_prevent():
+    """Handed per-family rows it used to keep whichever family came last and
+    return a dict shaped exactly like a correct fold-level answer."""
+    rows = []
+    for method in ("a", "b"):
+        for fold in range(5):
+            for family in ("blur", "noise", "rescale"):
+                rows.append({"method": method, "fold": fold, "family": family, "auroc": 0.5 + 0.1 * (method == "a")})
+    with pytest.raises(ValueError, match="one row per"):
+        cluster_bootstrap(rows, "a", "b", key="auroc")
+    with pytest.raises(ValueError, match="unit of independence"):
+        cluster_bootstrap(rows, "a", "b", key="auroc")
+    # the aggregated form is accepted
+    folded = [{"method": m, "fold": f, "auroc": 0.5 + 0.1 * (m == "a")} for m in ("a", "b") for f in range(5)]
+    assert cluster_bootstrap(folded, "a", "b", key="auroc")["n_folds"] == 5
+
+
+def test_the_conditioning_never_creates_a_non_finite_coordinate():
+    """The pseudo-cover of a near-flat image is exactly constant, so its shape
+    moments are 0/0.  That NaN used to propagate into the relative-difference
+    block, making the 232-d vector non-finite where the 162-d vector is clean -
+    and ``build_open_set_data`` would then drop the row without saying so."""
+    near_flat = np.full((64, 64), 128, dtype=np.uint8)
+    near_flat[0, 0] = 129
+    cases = {
+        "near_flat": near_flat,
+        "flat": np.full((64, 64), 128, dtype=np.uint8),
+        "black": np.zeros((64, 64), dtype=np.uint8),
+        "white": np.full((64, 64), 255, dtype=np.uint8),
+        "real": load_image(OFFLINE_COVERS[0], 64),
+    }
+    for name, img in cases.items():
+        v2 = np.asarray(image_descriptors_v2(img), dtype=float)
+        views = descriptor_views(img)
+        for view, vec in views.items():
+            vec = np.asarray(vec, dtype=float)
+            created = int((~np.isfinite(vec)).sum()) - int((~np.isfinite(v2)).sum())
+            assert created <= 0, f"{name}/{view} has {created} more non-finite coordinates than descriptors_v2"
+    # and the near-flat case is clean on both, which is the regression that mattered
+    assert np.all(np.isfinite(np.asarray(descriptor_views(near_flat)["conditioned"], dtype=float)))
+
+
+def test_spearman_rho_matches_scipy_including_ties():
+    """The write-up quotes this number, so it is computed rather than measured by
+    hand once.  Unlike the signed-rank p, scipy is a valid oracle here."""
+    scipy_stats = pytest.importorskip("scipy.stats")
+    rng = np.random.default_rng(0)
+    for n in (3, 5, 8, 20):
+        a, b = rng.normal(size=n), rng.normal(size=n)
+        assert spearman_rho(a, b) == pytest.approx(scipy_stats.spearmanr(a, b).statistic)
+    tied_a, tied_b = [1, 1, 2, 3, 3], [5, 4, 4, 2, 1]
+    assert spearman_rho(tied_a, tied_b) == pytest.approx(scipy_stats.spearmanr(tied_a, tied_b).statistic)
+    assert spearman_rho([1, 2, 3, 4], [10, 20, 30, 40]) == pytest.approx(1.0)
+    assert spearman_rho([1, 2, 3, 4], [40, 30, 20, 10]) == pytest.approx(-1.0)
+    assert spearman_rho([1, 1, 1, 1], [1, 2, 3, 4]) == pytest.approx(0.0)
+    with pytest.raises(ValueError, match="equal lengths"):
+        spearman_rho([1, 2, 3], [1, 2])
+    with pytest.raises(ValueError, match="at least 3"):
+        spearman_rho([1, 2], [1, 2])
+
+
+def test_the_calibration_rotation_hits_its_published_duty_distribution():
+    """The published property is "21 of the 27 covers take a turn, none more than
+    twice".  The earlier bounds were loose enough that the phase-offset stride the
+    docstring rejects (19 covers, maximum 3) satisfied them too, so a regression
+    back to it would have left the suite green - which is also why a stale "24 of
+    27" sat in the code comment unnoticed."""
+    data = _synthetic_data(n_covers=27, per_class=1, per_surrogate=1, per_unknown=1)
+    duty: dict[int, int] = {}
+    for split in dual_holdout_splits(data, n_cover_folds=5, calib_every=4, seed=42):
+        fit, calib, test = set(split.fit_covers), set(split.calib_covers), set(split.test_covers)
+        assert not (fit & calib) and not (fit & test) and not (calib & test)
+        assert len(calib) == 5, f"fold {split.fold} calibration group has {len(calib)} covers, not 5"
+        for cover in calib:
+            duty[int(cover)] = duty.get(int(cover), 0) + 1
+    assert len(duty) == 21, f"{len(duty)} covers calibrate, not the published 21"
+    assert max(duty.values()) == 2, f"a cover calibrates {max(duty.values())} times, not the published 2"
+    assert sorted(duty.values()).count(2) == 4
+
+
+def test_the_exact_p_refuses_an_n_it_cannot_enumerate():
+    """``2**n`` sign patterns: at n = 40 the process is killed outright, which is
+    how a pooled 40-cell comparison fails rather than being rejected."""
+    assert exact_signed_rank_p(np.arange(1, EXACT_SIGNED_RANK_MAX_N + 1, dtype=float)) > 0.0
+    with pytest.raises(ValueError, match="unit of independence"):
+        exact_signed_rank_p(np.arange(1, EXACT_SIGNED_RANK_MAX_N + 2, dtype=float))
+    # zeros are dropped before the count, so padding with them stays allowed
+    padded = np.r_[np.arange(1, EXACT_SIGNED_RANK_MAX_N + 1, dtype=float), np.zeros(50)]
+    assert exact_signed_rank_p(padded) == pytest.approx(exact_signed_rank_p(np.arange(1, EXACT_SIGNED_RANK_MAX_N + 1, dtype=float)))

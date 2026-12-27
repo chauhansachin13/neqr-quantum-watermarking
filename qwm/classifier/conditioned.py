@@ -210,6 +210,15 @@ def descriptor_views(
     v2 = image_descriptors_v2(img, size).astype(np.float64)
     reference = pseudo_cover(img, pseudo)
     v2p = image_descriptors_v2(reference, size).astype(np.float64)
+    # The pseudo-cover of a near-flat image is exactly constant, so its shape
+    # moments are 0/0 and come back NaN.  Left alone that NaN propagates into the
+    # relative-difference block and the 232-d vector is non-finite where the
+    # 162-d vector is clean - the conditioning would be *creating* the defect,
+    # and build_open_set_data would then drop the row without saying so.  A
+    # constant reference has no skew and no excess kurtosis, so zero is the
+    # value those coordinates are reaching for.  ``v2`` itself is untouched,
+    # non-finite coordinates included, so published v2 numbers do not move.
+    v2p = np.nan_to_num(v2p, nan=0.0, posinf=0.0, neginf=0.0)
     keep = v2[list(DISTORTION_COORDS)]
     ratio = _relative_difference(keep, v2p[list(DISTORTION_COORDS)])
     grids = anomaly_grid(img, cells, pseudo)
