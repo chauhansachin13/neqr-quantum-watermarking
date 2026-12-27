@@ -611,13 +611,13 @@ matters for deployment — flagged share at the calibrated threshold `+0.193`.
   `gaussian_blur` by `box_blur` (`+9.69 dB` on average, `+7.12` on its worst
   cover), `rescale` by `box_blur` (`+8.02`, worst `+4.93`) and `motion_blur` by
   `box_blur` (`+5.43`, worst `+3.69`). The other five sit at or below zero
-  (`brightness` `−0.01`, `gamma_correction` `−0.05`, `speckle_noise` `−0.06`,
-  `sharpen` `−0.24`, `contrast_stretch` `−1.54`).
+  (`brightness` `−0.01`, `contrast_stretch` `−0.03`, `gamma_correction` `−0.05`,
+  `speckle_noise` `−0.06`, `sharpen` `−0.24`).
   **The split is exact.** The three families a surrogate reproduces on every
   cover are precisely the three best detected (`0.922`, `0.938`, `0.939`), and
   the five it does not are precisely the five least detected (`0.411` to
   `0.858`) — two sets with no overlap in between. The rank correlation across
-  the eight is `0.76` on the mean margin and `0.69` on the worst cover. Dropping
+  the eight is `0.67` on the mean margin and `0.60` on the worst cover. Dropping
   the three smoothing surrogates takes the flagged share from `0.740` to
   `0.536`. **So this detector largely recognises distortions it has
   seen something like, and the headline should not be read as evidence about a
@@ -640,16 +640,58 @@ matters for deployment — flagged share at the calibrated threshold `+0.193`.
   *The lesson, which took three rounds to learn: **a "best over N tries" means
   nothing measured against a baseline given no tries**, and doing nothing admits
   none. Both sides are now plain means over their own draws, so the attacker is
-  credited with no parameter search and `draws` only sharpens the estimate. The
-  guard that matters is not the identity case — an identity surrogate's draws
-  are byte-identical, so every max over them collapses, and that test passed on
-  all three broken versions — but a surrogate whose draws genuinely vary.*
+  credited with no parameter search.*
 
-  *Removing the search advantage **lowered every margin**, as it must:
-  `+13.19/+10.87/+6.74` became `+9.69/+8.02/+5.43`. The finding itself survived
-  unchanged — the same three families, the same closest surrogate, the same
-  exact partition — and the rank correlation with detection rose from `0.70` to
-  `0.76`.*
+  *It takes **two** guards, and each catches what the other cannot. The identity
+  case — a surrogate that reproduces the cover exactly must score `0.00` — is
+  the only one that catches version 1, whose floor does not depend on the draws
+  at all. But an identity surrogate's draws are byte-identical, so every max
+  over them collapses, and it passes versions 2 and 3 verbatim. Those need a
+  surrogate whose draws genuinely vary. Both are in the suite, and the second
+  took two attempts: a noise surrogate does not work either, because its best
+  draw is the identity, so the max saturates at `0.00` and the climb stays
+  invisible.*
+
+  *Removing the search advantage lowered all eight **mean** margins —
+  `+13.19/+10.87/+6.74` became `+9.69/+8.02/+5.43` — but not every published
+  figure: `brightness`'s worst-cover margin went **up**, `−0.57 → −0.05`,
+  because each row reports a max over the twelve surrogate families and that
+  argmax changed. The fall is forced only for a fixed surrogate, not for the
+  reported row.*
+
+  *The finding itself survived unchanged: the same three families, the same
+  closest surrogate (`box_blur` for all three), the same exact partition against
+  detection rate. But **the rank correlation fell**, `0.70 → 0.67` on the mean
+  margin and `0.71 → 0.60` on the worst cover. Part of that is the fix below:
+  the old `contrast_stretch` row was `−1.54` almost entirely because of one
+  cover, and correcting it moved that family up the margin ranking while its
+  detection rate stayed near the bottom. The honest reading is that the fair
+  metric tracks detection **less** closely than the biased one did, not more.*
+
+  *One floor is still there, in a different statistic.* `margin_db` is
+  draws-independent, but `margin_db_worst_cover` is a **minimum over 27 noisy
+  per-cover estimates**, so it rises as those estimates sharpen: across
+  `draws` ∈ {1, 2, 3, 6, 12} `gaussian_blur`'s worst cover runs
+  `+0.56 → +4.24 → +4.01 → +7.12 → +6.84` while its mean margin holds at
+  `+9.5 ± 0.3`. That is the statistic "on every one of the 27 covers" rests on,
+  and the claim is **not** draws-free: at `draws = 2`, `motion_blur`'s worst
+  cover is `−0.50` and only two families clear zero everywhere, against three at
+  `draws` of 1, 3, 6 and 12. So read that headline as a statement at the
+  published `draws = 6`. The command now publishes `margin_db_cover_spread` and
+  `n_covers_above_zero` beside the minimum so the reader can see it is an
+  estimate, and the docstring says plainly that `draws` sharpens the mean but
+  not the minimum.*
+
+  *A separate defect in the same measurement: `contrast_stretch` is the
+  identity on the `horse` cover — its 1st and 99th percentiles are already `0`
+  and `255`, so the stretch is `x → x` — and PSNR between identical images
+  returns a `99 dB` cap, about `80 dB` above a typical value. That one cover
+  supplied `98 %` of the published `contrast_stretch` margin and the whole of
+  its `−40.89 dB` worst cover. An attack that leaves a cover untouched has
+  reproduced nothing, so those draws are now dropped and the affected cover is
+  named in the command's own output (`contrast_stretch` is now scored on `26`
+  covers, not `27`). Its margin went `−1.54 → −0.03` and its worst cover
+  `−40.89 → −0.12`.*
 * **Both halves of the operating point are published**, because a flagged share
   means nothing without the false-flag rate it was bought at. Transfer to test
   covers is good in four folds of five — 16 of the 25 arm-folds come in at or

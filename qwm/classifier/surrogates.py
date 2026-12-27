@@ -312,11 +312,16 @@ def surrogate_overlap(
     The lesson, which took three rounds: **a "best over N tries" means nothing
     against a baseline given no tries**, and doing nothing admits none.  So this
     credits the attacker with no parameter search and reports what a surrogate
-    family typically achieves; ``draws`` now only sharpens the estimate.  A
-    surrogate that reproduces the cover exactly still scores ``0.00``, but note
-    that the identity case cannot detect any of the three defects above - its
-    draws are byte-identical, so every max over them collapses.  The test that
-    does detect them uses a surrogate whose draws genuinely vary.
+    family typically achieves.  ``draws`` now only sharpens ``margin_db`` - but
+    **not** ``margin_db_worst_cover``, which is a minimum over noisy per-cover
+    estimates and so rises as their noise shrinks; see its note below.
+
+    Two guards are needed, each catching what the other cannot.  A surrogate
+    that reproduces the cover exactly must score ``0.00``, and that is the only
+    guard which catches defect 1, whose floor does not depend on ``draws``.  But
+    an identity surrogate's draws are byte-identical, so every max over them
+    collapses and it passes defects 2 and 3 verbatim; those need a surrogate
+    whose draws genuinely vary.  Both are in the suite.
 
     A pair whose ``margin_db`` is positive is one where the surrogate family
     typically lands closer to the reserved attack than doing nothing does, so
@@ -336,6 +341,8 @@ def surrogate_overlap(
     margins: dict[tuple[str, str], list[float]] = {}
     best_abs: dict[tuple[str, str], list[float]] = {}
     clean_ref: dict[str, list[float]] = {name: [] for name in UNSEEN_ATTACKS}
+    # (cover, reserved family) pairs where the attack left the cover untouched
+    skipped_no_ops: list[tuple[str, str]] = []
     for cover_name in cover_names:
         cover = load_image(cover_name, size)
         reserved = {}
@@ -344,6 +351,19 @@ def surrogate_overlap(
                 apply_unseen_attack(cover, name, seed=int(rng.integers(0, 2**31 - 1)), **random_unseen_params(name, rng))
                 for _ in range(draws)
             ]
+            # An attack that leaves this cover byte-identical has reproduced
+            # nothing, so there is nothing for a surrogate to be close to.  Feed
+            # it in and ``psnr`` returns its 99 dB sentinel, which is 80 dB above
+            # a typical value and swamps the mean: ``contrast_stretch`` is the
+            # identity on ``horse`` (its 1st and 99th percentiles are already 0
+            # and 255, so the stretch is x -> x), and that one cover supplied
+            # 98 % of the published contrast_stretch margin and the whole of its
+            # -40.89 dB worst cover.  Dropped, and counted in the result so the
+            # drop is visible rather than silent.
+            outs = [o for o in outs if not np.array_equal(o, cover)]
+            if not outs:
+                skipped_no_ops.append((cover_name, name))
+                continue
             reserved[name] = outs
             # A mean over the draws, matching the surrogate side below, which is
             # also a mean.  There is nothing to maximise over here: the cover is
@@ -387,13 +407,32 @@ def surrogate_overlap(
         {
             "surrogate": s,
             "reserved": r,
-            "best_psnr_db": round(float(np.mean(best_abs[(s, r)])), 2),
+            # a mean over every (surrogate draw, reserved draw) pair.  Named
+            # ``best_psnr_db`` until the metric stopped taking a best of
+            # anything, which understated the pool's actual best by up to 8 dB
+            # under a field name that promised the opposite.
+            "mean_psnr_db": round(float(np.mean(best_abs[(s, r)])), 2),
             "clean_vs_reserved_db": round(baseline[r], 2),
             "margin_db": round(float(np.mean(v)), 2),
+            # The minimum of ``n_covers`` noisy per-cover estimates, so it is
+            # biased low and the bias shrinks as ``draws`` rises - unlike
+            # ``margin_db``, which is draws-independent.  Measured on the
+            # published pool, gaussian_blur's worst cover runs +0.56 dB at one
+            # draw to +6.84 at twelve while its mean margin stays at +9.5 +- 0.3.
+            # So read this with ``margin_db_cover_spread`` beside it, and treat
+            # "clears zero on every cover" as a statement at the published
+            # ``draws``, not a draws-free fact.
             "margin_db_worst_cover": round(float(np.min(v)), 2),
+            "margin_db_cover_spread": round(float(np.std(v, ddof=1)), 2) if len(v) > 1 else 0.0,
+            "n_covers_above_zero": int(sum(x > 0 for x in v)),
             "n_covers": len(v),
         }
         for (s, r), v in margins.items()
     ]
     rows.sort(key=lambda d: -d["margin_db"])
+    if skipped_no_ops:
+        for row in rows:
+            row["covers_where_the_attack_was_a_no_op"] = sorted(
+                {c for c, r in skipped_no_ops if r == row["reserved"]}
+            )
     return rows[:top]

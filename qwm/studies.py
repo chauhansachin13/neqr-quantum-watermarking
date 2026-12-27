@@ -734,7 +734,7 @@ def open_set_study(
         for row in closest:
             print(
                 f"    {row['reserved']:<18s} <- {row['surrogate']:<14s} "
-                f"{row['best_psnr_db']:6.2f} dB vs {row['clean_vs_reserved_db']:6.2f} clean "
+                f"{row['mean_psnr_db']:6.2f} dB vs {row['clean_vs_reserved_db']:6.2f} clean "
                 f"(margin {row['margin_db']:+6.2f} dB, worst cover {row['margin_db_worst_cover']:+6.2f})"
             )
 

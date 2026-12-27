@@ -393,81 +393,107 @@
     {
       "surrogate": "box_blur",
       "reserved": "gaussian_blur",
-      "best_psnr_db": 37.1,
+      "mean_psnr_db": 37.1,
       "clean_vs_reserved_db": 27.41,
       "margin_db": 9.69,
       "margin_db_worst_cover": 7.12,
-      "n_covers": 27
+      "margin_db_cover_spread": 1.34,
+      "n_covers_above_zero": 27,
+      "n_covers": 27,
+      "covers_where_the_attack_was_a_no_op": []
     },
     {
       "surrogate": "box_blur",
       "reserved": "rescale",
-      "best_psnr_db": 37.32,
+      "mean_psnr_db": 37.32,
       "clean_vs_reserved_db": 29.3,
       "margin_db": 8.02,
       "margin_db_worst_cover": 4.93,
-      "n_covers": 27
+      "margin_db_cover_spread": 1.36,
+      "n_covers_above_zero": 27,
+      "n_covers": 27,
+      "covers_where_the_attack_was_a_no_op": []
     },
     {
       "surrogate": "box_blur",
       "reserved": "motion_blur",
-      "best_psnr_db": 32.19,
+      "mean_psnr_db": 32.19,
       "clean_vs_reserved_db": 26.76,
       "margin_db": 5.43,
       "margin_db_worst_cover": 3.69,
-      "n_covers": 27
+      "margin_db_cover_spread": 0.8,
+      "n_covers_above_zero": 27,
+      "n_covers": 27,
+      "covers_where_the_attack_was_a_no_op": []
     },
     {
       "surrogate": "dropout_blocks",
       "reserved": "brightness",
-      "best_psnr_db": 17.3,
+      "mean_psnr_db": 17.3,
       "clean_vs_reserved_db": 17.31,
       "margin_db": -0.01,
       "margin_db_worst_cover": -0.05,
-      "n_covers": 27
-    },
-    {
-      "surrogate": "dropout_blocks",
-      "reserved": "gamma_correction",
-      "best_psnr_db": 17.7,
-      "clean_vs_reserved_db": 17.75,
-      "margin_db": -0.05,
-      "margin_db_worst_cover": -1.09,
-      "n_covers": 27
-    },
-    {
-      "surrogate": "dropout_blocks",
-      "reserved": "speckle_noise",
-      "best_psnr_db": 23.42,
-      "clean_vs_reserved_db": 23.49,
-      "margin_db": -0.06,
-      "margin_db_worst_cover": -0.2,
-      "n_covers": 27
-    },
-    {
-      "surrogate": "dropout_blocks",
-      "reserved": "sharpen",
-      "best_psnr_db": 27.73,
-      "clean_vs_reserved_db": 27.96,
-      "margin_db": -0.24,
-      "margin_db_worst_cover": -1.32,
-      "n_covers": 27
+      "margin_db_cover_spread": 0.01,
+      "n_covers_above_zero": 0,
+      "n_covers": 27,
+      "covers_where_the_attack_was_a_no_op": []
     },
     {
       "surrogate": "dropout_blocks",
       "reserved": "contrast_stretch",
-      "best_psnr_db": 18.78,
-      "clean_vs_reserved_db": 20.32,
-      "margin_db": -1.54,
-      "margin_db_worst_cover": -40.89,
-      "n_covers": 27
+      "mean_psnr_db": 17.26,
+      "clean_vs_reserved_db": 17.29,
+      "margin_db": -0.03,
+      "margin_db_worst_cover": -0.12,
+      "margin_db_cover_spread": 0.03,
+      "n_covers_above_zero": 0,
+      "n_covers": 26,
+      "covers_where_the_attack_was_a_no_op": [
+        "horse"
+      ]
+    },
+    {
+      "surrogate": "dropout_blocks",
+      "reserved": "gamma_correction",
+      "mean_psnr_db": 17.7,
+      "clean_vs_reserved_db": 17.75,
+      "margin_db": -0.05,
+      "margin_db_worst_cover": -1.09,
+      "margin_db_cover_spread": 0.21,
+      "n_covers_above_zero": 0,
+      "n_covers": 27,
+      "covers_where_the_attack_was_a_no_op": []
+    },
+    {
+      "surrogate": "dropout_blocks",
+      "reserved": "speckle_noise",
+      "mean_psnr_db": 23.42,
+      "clean_vs_reserved_db": 23.49,
+      "margin_db": -0.06,
+      "margin_db_worst_cover": -0.2,
+      "margin_db_cover_spread": 0.05,
+      "n_covers_above_zero": 0,
+      "n_covers": 27,
+      "covers_where_the_attack_was_a_no_op": []
+    },
+    {
+      "surrogate": "dropout_blocks",
+      "reserved": "sharpen",
+      "mean_psnr_db": 27.73,
+      "clean_vs_reserved_db": 27.96,
+      "margin_db": -0.24,
+      "margin_db_worst_cover": -1.32,
+      "margin_db_cover_spread": 0.27,
+      "n_covers_above_zero": 0,
+      "n_covers": 27,
+      "covers_where_the_attack_was_a_no_op": []
     }
   ],
   "surrogate_closeness_vs_detection": {
     "n_families": 8,
     "n_covers": 27,
-    "spearman_margin_vs_flagged": 0.762,
-    "spearman_worst_cover_vs_flagged": 0.69,
+    "spearman_margin_vs_flagged": 0.667,
+    "spearman_worst_cover_vs_flagged": 0.595,
     "families_above_zero_margin": [
       "gaussian_blur",
       "rescale",
@@ -1845,6 +1871,6 @@
       "smallest_reachable_two_sided_p": 0.25
     }
   ],
-  "build_time_s": 28.19994629098801,
-  "study_time_s": 5.146616583020659
+  "build_time_s": 26.458365416998276,
+  "study_time_s": 5.0757229999871925
 }

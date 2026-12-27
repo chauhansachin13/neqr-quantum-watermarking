@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import json
 import sys
+from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
 import numpy as np
@@ -73,6 +74,23 @@ def main() -> int:
         return float(rows[rows.fold == 0][col].iloc[0] if which == "first" else rows[rows.fold > 0][col].mean())
 
     fs = b["open_set_cover_disjoint_fold_summary"]
+    od = s["surrogate_closeness_vs_detection"]
+
+    def q(x: float, nd: int = 2) -> str:
+        """Round the way the documents do, half away from zero.
+
+        Python's ``:.2f`` rounds half to even on the *binary* value, so a stored
+        ``0.595`` formats as ``0.59`` where the write-ups say ``0.60``, and
+        ``0.85`` as ``0.8``. That one-digit gap has produced a false failure in
+        this script twice. Decimal on ``repr(x)`` gets the documents' answer.
+        """
+        return str(Decimal(repr(x)).quantize(Decimal("1." + "0" * nd), rounding=ROUND_HALF_UP))
+
+    def dnum(x: float, nd: int = 2) -> str:
+        """As the documents write it: a true minus sign, not a hyphen."""
+        return ("\u2212" if x < 0 else "") + q(abs(x), nd)
+
+    cs = next(r for r in s["closest_surrogate_to_each_reserved_family"] if r["reserved"] == "contrast_stretch")
 
     def folds(kind: str, key: str) -> np.ndarray:
         """The per-fold values, for the claims that are about folds rather than means."""
@@ -159,6 +177,14 @@ def main() -> int:
         ("docs/IMPROVEMENTS.md", f"| 162-d `descriptors_v2` | cover-disjoint, mean of 5 folds | `{dj('descriptors_v2', 'auroc', 'mean'):.3f} ± {dj('descriptors_v2', 'auroc', 'std'):.3f}` | `{dj('descriptors_v2', 'unseen_rejected', 'mean') * 100:.1f} % ± {dj('descriptors_v2', 'unseen_rejected', 'std') * 100:.1f}`"),
         ("docs/IMPROVEMENTS.md", f"| 137-d `descriptors` | cover-disjoint, mean of 5 folds | `{dj('descriptors', 'auroc', 'mean'):.3f} ± {dj('descriptors', 'auroc', 'std'):.3f}` | `{dj('descriptors', 'unseen_rejected', 'mean') * 100:.1f} % ± {dj('descriptors', 'unseen_rejected', 'std') * 100:.1f}`"),
         ("CHANGELOG.md", f"`{dj('descriptors_v2', 'auroc', 'mean'):.3f} ± {dj('descriptors_v2', 'auroc', 'std'):.3f}`"),
+        # the no-op fix: the one cover an attack leaves untouched, and what
+        # dropping it did to that family's margin
+        ("README.md", f"Its margin went `{dnum(-1.54)} \u2192 {dnum(cs['margin_db'])}` and its worst cover"),
+        ("README.md", f"`{dnum(-40.89)} \u2192 {dnum(cs['margin_db_worst_cover'])}`"),
+        ("README.md", f"scored on `{cs['n_covers']}`"),
+        # the two rank correlations, which BOTH fell - pin them together so a
+        # future edit cannot quote only the one that reads better
+        ("README.md", f"`{q(od['spearman_margin_vs_flagged'])}` on the mean margin and `{q(od['spearman_worst_cover_vs_flagged'])}` on the worst cover"),
         # the open-set gate the assistant quotes to users
 
         ("qwm/assistant.py", f"`{b['open_set']['unseen_rejected'] * 100:.1f}%` at `{b['open_set']['auroc']:.3f}` AUROC on a random split"),
@@ -166,7 +192,7 @@ def main() -> int:
         ("qwm/assistant.py", f"against `{m['maxprob_v2']['tpr_at_fpr_mean'] * 100:.1f}%` and `{m['maxprob_v2']['auroc_mean']:.3f}`"),
         # the oracle column never ships alone: pin the calibrated pair with it,
         # or the check enforces exactly the wording the repo's own rule forbids
-        ("qwm/assistant.py", f"flag `{m['background_conditioned']['flagged_at_tau_mean'] * 100:.1f}%` at a realised `{m['background_conditioned']['realised_fpr_at_tau_mean'] * 100:.1f}%` false-flag rate and `{m['maxprob_v2']['flagged_at_tau_mean'] * 100:.1f}%` at `{m['maxprob_v2']['realised_fpr_at_tau_mean'] * 100:.1f}%`"),
+        ("qwm/assistant.py", f"gives `{m['background_conditioned']['flagged_at_tau_mean'] * 100:.1f}%` at a realised `{m['background_conditioned']['realised_fpr_at_tau_mean'] * 100:.1f}%` false-flag rate for the background arm and `{m['maxprob_v2']['flagged_at_tau_mean'] * 100:.1f}%` at `{m['maxprob_v2']['realised_fpr_at_tau_mean'] * 100:.1f}%` for the shipped gate"),
         ("qwm/assistant.py", f"`{dj('descriptors_v2', 'unseen_rejected', 'mean') * 100:.1f}% ± {dj('descriptors_v2', 'unseen_rejected', 'std') * 100:.1f}` at `{dj('descriptors_v2', 'auroc', 'mean'):.3f}`"),
     ]
 
@@ -231,6 +257,21 @@ def main() -> int:
             "land closer to the attack than\n  doing nothing does, and they do it on **every one of the 27 covers**",
         ),
     ]
+    # Disclosures: caveats measured once, off-line, that no committed results
+    # file can re-derive cheaply - the draws=2 sweep costs a full re-run of the
+    # 27-cover pool. These are DOCUMENT-ONLY pins, and that is the whole point:
+    # they fail when the caveat is deleted, which is how a known limitation
+    # quietly stops being disclosed. They are listed apart from `structural`
+    # above so nobody mistakes them for two-sided checks.
+    disclosures = [
+        ("README.md", "at `draws = 2`, `motion_blur`'s worst", "the worst-cover statistic's draws sensitivity"),
+        ("README.md", "only two families clear zero everywhere", "that the every-cover claim flips at draws = 2"),
+        ("README.md", "identity on the `horse` cover", "the no-op attack that distorted contrast_stretch"),
+    ]
+    for doc, text, what in disclosures:
+        if text not in body.setdefault(doc, read(doc)):
+            failures.append(f"disclosure: {doc} no longer discloses {what} - a known limitation stopped being stated")
+
     for claim, data_ok, measured, doc, text in structural:
         if not data_ok:
             failures.append(f"structural: {claim} - but {measured}")
@@ -253,7 +294,7 @@ def main() -> int:
         for f in failures:
             print(f"  - {f}")
         return 1
-    print(f"{len(checks)} quoted numbers and {n_structural} structural claims match the committed results.")
+    print(f"{len(checks)} quoted numbers, {n_structural} structural claims and {len(disclosures)} disclosures match the committed results.")
     return 0
 
 

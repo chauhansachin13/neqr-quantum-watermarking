@@ -53,20 +53,34 @@ how much of that is recognising distortions the model has seen something like.
   land closer to the attack than doing nothing does, on **every one of the 27
   covers**: `gaussian_blur` by `box_blur` (`+9.69 dB` mean, `+7.12` worst cover),
   `rescale` by `box_blur` (`+8.02`, `+4.93`) and `motion_blur` by `box_blur`
-  (`+5.43`, `+3.69`). The other five sit at or below zero. The split is exact:
+  (`+5.43`, `+3.69`). The other five sit at or below zero (`brightness` `−0.01`,
+  `contrast_stretch` `−0.03`, `gamma_correction` `−0.05`, `speckle_noise`
+  `−0.06`, `sharpen` `−0.24`). The split is exact:
   those three are precisely the three best detected (`0.922`-`0.939`) and the
   other five precisely the five least detected (`0.411`-`0.858`), with no
-  overlap. The rank correlation across the eight is `0.76` on the
-  mean margin and on the worst cover alike (`spearman_rho`, computed by the
-  command). Removing the three smoothing surrogates drops the flagged share
+  overlap. The rank correlation across the eight is `0.67` on the
+  mean margin and `0.60` on the worst cover (`spearman_rho`, computed by the
+  command) — both lower than the `0.70`/`0.71` the superseded metric gave, so
+  the fair metric tracks detection *less* closely, not more. Removing the three smoothing surrogates drops the flagged share
   `0.740 → 0.536`.
-- **That metric was wrong the first time, and its first numbers are withdrawn.**
-  `margin_db` took the best PSNR over covers and subtracted the *mean* over
-  covers, which hands a transform that does nothing about `+6 dB` on this pool
-  purely because the best cover beats the average one — a floor that grows with
-  the cover count, and that five of the eight published margins sat below. The
-  subtraction now happens inside each cover, so an identity transform scores
-  exactly `0.00`; `best_psnr_db` and `clean_vs_reserved_db` are means over the
+- **That metric was wrong three times, and all three versions' numbers are
+  withdrawn.** Each fix reproduced the same sampling asymmetry one level down.
+  **(1)** `margin_db` took the best PSNR over covers and subtracted the *mean*
+  over covers, which hands a transform that does nothing about `+6 dB` on this
+  pool purely because the best cover beats the average one — a floor that grows
+  with the cover count, and that five of the eight published margins sat below.
+  **(2)** The subtraction moved inside each cover, but the surrogate side became
+  a max over `draws × draws` surrogate-reserved pairs against a baseline that
+  was a max over `draws`. **(3)** Pairing removed that, leaving a max over
+  `draws` surrogate draws against a baseline with *no pool at all* — the same
+  `draws`-to-one ratio as the version it replaced, so margins still climbed with
+  `draws`. Both sides are now plain means over their own draws, which credits
+  the attacker with no parameter search; a "best over N tries" means nothing
+  measured against a baseline given no tries. Two guards are needed and both are
+  in the suite: the identity case catches version 1 and nothing else, because an
+  identity surrogate's draws are byte-identical and every max over them
+  collapses; versions 2 and 3 need a surrogate whose draws genuinely vary.
+  `mean_psnr_db` and `clean_vs_reserved_db` are means over the
   same covers so the three stay coherent; `draws` now varies the parameters
   (seven of the eight reserved families and nine of the twelve surrogates ignore
   `seed`, so every draw had been byte-identical); and the pool is the study's own

@@ -1130,7 +1130,7 @@ def test_a_surrogate_that_reproduces_a_reserved_attack_is_measured_not_assumed()
         # all three figures are means over the same covers, so they stay coherent -
         # mixing a max over covers with a mean over covers is what put a +6 dB floor
         # in margin_db in the first place
-        assert r["margin_db"] == pytest.approx(r["best_psnr_db"] - r["clean_vs_reserved_db"], abs=0.02)
+        assert r["margin_db"] == pytest.approx(r["mean_psnr_db"] - r["clean_vs_reserved_db"], abs=0.02)
         assert r["margin_db_worst_cover"] <= r["margin_db"] + 1e-9
     assert rows == sorted(rows, key=lambda r: -r["margin_db"])
     # the smoothing surrogates land closer to the blur families than doing nothing
@@ -1423,10 +1423,16 @@ def test_more_draws_do_not_inflate_the_margin_of_a_surrogate_whose_draws_vary():
     not. Both superseded versions of the metric fail this; the current one
     passes.
 
-    Measured on this fixture, draws 1 -> 8: the current metric moves
-    ``+5.72 -> +6.34 dB`` (non-monotone, sampling noise), the round-4 version
-    ``+5.72 -> +23.34`` and the round-3 version ``+5.72 -> +47.22``. The ``2.0``
-    bound sits well clear of both sides."""
+    The statistic is the margin for ONE named reserved family, averaged over
+    several seeds. An earlier version took the max over all eight families at a
+    single seed, which is a selection max over eight noisy estimates taken at
+    two different noise levels - its own sampling noise was comparable to the
+    bound it was testing, making it flaky against the correct metric and weak
+    against the broken one.
+
+    Measured over the seeds below, draws 1 -> 8: the current metric moves by a
+    fraction of a dB, the round-4 version by roughly ``+17`` and the round-3
+    version by roughly ``+41``. The ``2.0`` bound sits well clear of both."""
     import cv2
 
     import qwm.classifier.surrogates as S
@@ -1446,17 +1452,55 @@ def test_more_draws_do_not_inflate_the_margin_of_a_surrogate_whose_draws_vary():
     S.apply_surrogate = _varying
     S.random_surrogate_params = lambda name, rng: {"sigma": float(rng.uniform(0.3, 6.0))}
     try:
-        best = {}
-        for draws in (1, 2, 4, 8):  # noqa: B007 - every value is reported on failure
-            rows = S.surrogate_overlap(OFFLINE_COVERS[:2], size=64, draws=draws, top=96, seed=3)
-            best[draws] = max(r["margin_db"] for r in rows)
-        climb = best[8] - best[1]
+        # one named family, averaged over seeds - not a max over eight families
+        # at one seed, which carries as much noise as the bound it is checking
+        scored = {}
+        for draws in (1, 8):
+            vals = []
+            for sd in (3, 11, 29):
+                rows = S.surrogate_overlap(OFFLINE_COVERS[:2], size=64, draws=draws, top=96, seed=sd)
+                vals.append(next(r["margin_db"] for r in rows if r["reserved"] == "gaussian_blur"))
+            scored[draws] = sum(vals) / len(vals)
+        climb = scored[8] - scored[1]
         assert climb < 2.0, (
             "the margin climbs with draws on its own: "
-            + ", ".join(f"draws={d} -> {v:+.2f} dB" for d, v in best.items())
+            + ", ".join(f"draws={d} -> {v:+.2f} dB" for d, v in scored.items())
             + f" (a climb of {climb:+.2f} dB). Something on the surrogate side is a "
             "max over the draws while the clean baseline has no pool to match it - "
             "the same sampling asymmetry this metric has already had three times."
+        )
+
+        # And every surrogate draw must actually reach the margin. Reducing the
+        # surrogate side to its first draw (``souts[:1]``) passed the whole
+        # suite otherwise - the same "draws was a no-op" defect the module
+        # docstring records as having happened once already, on the reserved
+        # side. Comparing margins across ``draws`` cannot catch it, because the
+        # reserved side still varies and moves the number either way.
+        #
+        # So: hold the first draw fixed and change only the LATER ones. If every
+        # draw is used the margin must move; if only the first is read, the two
+        # runs are identical.
+        def _cycling(sigmas):
+            box = {"i": 0}
+
+            def gen(name, rng):
+                s = sigmas[box["i"] % len(sigmas)]
+                box["i"] += 1
+                return {"sigma": s}
+
+            return gen
+
+        def _margin(sigmas):
+            S.random_surrogate_params = _cycling(sigmas)
+            rows = S.surrogate_overlap(OFFLINE_COVERS[:2], size=64, draws=4, top=96, seed=5)
+            return next(r["margin_db"] for r in rows if r["reserved"] == "gaussian_blur")
+
+        first_draw_only = _margin([0.3, 0.3, 0.3, 0.3])
+        later_draws_differ = _margin([0.3, 6.0, 6.0, 6.0])
+        assert first_draw_only != later_draws_differ, (
+            f"changing draws 2-4 of the surrogate left the margin at "
+            f"{first_draw_only:+.2f} dB either way, so only the first surrogate "
+            "draw reaches the reported number and ``draws`` is a no-op on that side"
         )
     finally:
         S.SURROGATE_FAMILIES, S.apply_surrogate, S.random_surrogate_params = real_families, real_apply, real_params

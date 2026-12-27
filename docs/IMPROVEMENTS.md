@@ -485,16 +485,19 @@ v3 addresses the major structural, algorithmic, and quantum-simulation gaps left
    reserved families closer to a surrogate than to doing nothing on every one of
    the 27 covers: `gaussian_blur` by `box_blur` (`+9.69 dB` mean, `+7.12` worst
    cover), `rescale` by `box_blur` (`+8.02`, `+4.93`) and `motion_blur` by
-   `box_blur` (`+5.43`, `+3.69`). The other five sit at or below zero; the split
+   `box_blur` (`+5.43`, `+3.69`). The other five sit at or below zero
+   (`−0.01` to `−0.24`); the split
    is exact, those three being precisely the three best detected and the other
    five precisely the five least. Those three
    are the three best detected, the rank correlation across the eight families is
-   `0.76` on the mean margin and `0.69` on the worst cover, and removing the
+   `0.67` on the mean margin and `0.60` on the worst cover, and removing the
    three smoothing surrogates drops the flagged share
    `0.740 -> 0.536`. The detector largely recognises distortions it has seen
-   something like. (The first version of this metric subtracted a mean over covers
-   from a max over covers, which gives a do-nothing transform about `+6 dB` on this
-   pool; those numbers are withdrawn.)
+   something like. (This metric was wrong three times and all three versions'
+   numbers are withdrawn: a max over covers minus a *mean* over covers, which
+   gives a do-nothing transform about `+6 dB`; then a max over `draws × draws`
+   pairs against a max over `draws`; then a max over `draws` against a baseline
+   with no pool at all. Both sides are now plain means over their own draws.)
    Measured results that contradict the design this work came from, reported as
    such: pruning the five surrogate families that duplicate a known class makes
    false alarms *worse* (`0.062 -> 0.091`) and costs `0.010` AUROC; the 52 kept
@@ -510,7 +513,9 @@ v3 addresses the major structural, algorithmic, and quantum-simulation gaps left
    disruptive cover either.
    Calibration transfers to four cover groups of five (16 of 25 arm-folds at or
    below the nominal 5 %, median `0.022`) and fails on one (fold 0, `0.27`-`0.38`
-   for every arm, the kept max-probability gate worst of all at `0.380`). That is
+   for every arm; the kept max-probability gate realises `0.380` against the new
+   arm's `0.265`, though it is not the worst of the five -
+   `background_conditioned_pruned` realises `0.381`). That is
    why this work is reported rather than shipped: not because the measurement
    prefers the gate PhotoShield keeps, but because nothing here establishes a
    threshold rule that survives a cover group like fold 0 for either of them.
