@@ -18,6 +18,9 @@ echo "== security lint"
 echo "== tests with coverage"
 "$PY" -m pytest --cov=qwm --cov-fail-under=85 -q
 
+echo "== reported numbers still match the results files"
+"$PY" scripts/check_reported_numbers.py
+
 echo "== wheel contains the web assets"
 if "$PY" -c "import setuptools" 2>/dev/null; then
   rm -rf _ci/dist

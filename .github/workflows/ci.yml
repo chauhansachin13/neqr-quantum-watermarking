@@ -41,6 +41,9 @@ jobs:
           ruff check --select S qwm
       - name: Test with coverage
         run: pytest --cov=qwm --cov-fail-under=85 -q
+
+      - name: Reported numbers match the results files
+        run: python scripts/check_reported_numbers.py
       - name: Verify wheel package build
         run: |
           python -m pip wheel . --no-deps --no-build-isolation -w _ci/dist

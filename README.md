@@ -588,9 +588,9 @@ matters for deployment — flagged share at the calibrated threshold `+0.193`.
   closest to reproducing it, sweeping the same parameter ranges the corpus
   itself draws from. Exactly three of the eight land closer to the attack than
   doing nothing does, and they do it on **every one of the 27 covers**:
-  `gaussian_blur` by `box_blur` (`+14.1 dB` on average, `+4.6` on its worst
-  cover), `rescale` by `box_blur` (`+10.9`, worst `+3.9`) and `motion_blur` by
-  `box_blur` (`+6.8`, worst `+0.9`). The other five sit at or below zero
+  `gaussian_blur` by `box_blur` (`+14.12 dB` on average, `+4.61` on its worst
+  cover), `rescale` by `box_blur` (`+10.89`, worst `+3.94`) and `motion_blur` by
+  `box_blur` (`+6.81`, worst `+0.85`). The other five sit at or below zero
   (`brightness` `−0.01`, `gamma_correction` `−0.04`, `speckle_noise` `−0.05`,
   `sharpen` `−0.16`, `contrast_stretch` `−1.78`). Those same three are the three
   best detected, and across the eight families the rank correlation between

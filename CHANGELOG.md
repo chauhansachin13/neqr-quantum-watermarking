@@ -51,9 +51,9 @@ how much of that is recognising distortions the model has seen something like.
   and reports, per reserved family, the surrogate that comes closest, sweeping
   the same parameter ranges the corpus draws from. Exactly three of the eight
   land closer to the attack than doing nothing does, on **every one of the 27
-  covers**: `gaussian_blur` by `box_blur` (`+14.1 dB` mean, `+4.6` worst cover),
-  `rescale` by `box_blur` (`+10.9`, `+3.9`) and `motion_blur` by `box_blur`
-  (`+6.8`, `+0.9`). The other five sit at or below zero. Those three are the
+  covers**: `gaussian_blur` by `box_blur` (`+14.12 dB` mean, `+4.61` worst cover),
+  `rescale` by `box_blur` (`+10.89`, `+3.94`) and `motion_blur` by `box_blur`
+  (`+6.81`, `+0.85`). The other five sit at or below zero. Those three are the
   three best detected and the rank correlation across the eight is `0.76` on the
   mean margin and on the worst cover alike (`spearman_rho`, computed by the
   command). Removing the three smoothing surrogates drops the flagged share
@@ -127,6 +127,15 @@ how much of that is recognising distortions the model has seen something like.
   in the same order. The security lint is a separate `ruff` invocation from the
   ordinary one and runs *before* the tests; running only the first locally let a
   commit fail every job on every platform on one `S112` with no test executed.
+- **`scripts/check_reported_numbers.py`, run by `scripts/check.sh` and by CI.**
+  Three times in this item a document asserted a figure no committed results file
+  held, and each was caught by hand. The script builds 32 quoted strings out of
+  the results files and asserts each appears in the write-up that quotes it,
+  plus 11 structural claims (five folds per method, 4-of-5 and 5-of-5 sign
+  counts, which fold inverts the cover-disjoint comparison, which three families
+  clear zero on every cover). It catches a number drifting by `0.001`, a results
+  value changing under unchanged prose, and the deletion of a claim — that last
+  being how a check quietly stops checking anything.
 - **Four more robustness fixes from the same review.** `cluster_bootstrap` now
   refuses per-family rows instead of silently keeping whichever family came last
   and returning a fold-shaped answer; `exact_signed_rank_p` refuses an `n` it

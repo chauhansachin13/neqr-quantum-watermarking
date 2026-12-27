@@ -483,9 +483,9 @@ v3 addresses the major structural, algorithmic, and quantum-simulation gaps left
    `surrogate_overlap()` compares pictures rather than names, over the same
    parameter ranges the corpus draws from, and finds exactly three of the eight
    reserved families closer to a surrogate than to doing nothing on every one of
-   the 27 covers: `gaussian_blur` by `box_blur` (`+14.1 dB` mean, `+4.6` worst
-   cover), `rescale` by `box_blur` (`+10.9`, `+3.9`) and `motion_blur` by
-   `box_blur` (`+6.8`, `+0.9`). The other five sit at or below zero. Those three
+   the 27 covers: `gaussian_blur` by `box_blur` (`+14.12 dB` mean, `+4.61` worst
+   cover), `rescale` by `box_blur` (`+10.89`, `+3.94`) and `motion_blur` by
+   `box_blur` (`+6.81`, `+0.85`). The other five sit at or below zero. Those three
    are the three best detected, the rank correlation across the eight families is
    `0.76`, and removing the three smoothing surrogates drops the flagged share
    `0.740 -> 0.536`. The detector largely recognises distortions it has seen
