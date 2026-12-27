@@ -410,7 +410,27 @@ v3 addresses the major structural, algorithmic, and quantum-simulation gaps left
    Within the same 2.0 bpp budget (128 LSB slots per 8×8 block), v3 packs a 68-bit primary companded-Haar code (for partner `pi_1(B)`), a 44-bit secondary Haar code (for disjoint partner `pi_2(B)`), and a 16-bit Toeplitz MAC (`2^-16` forgery bound). Across 20 % and 40 % tampering scenarios on test covers, code-based restoration rises from `96.1 % / 86.4 %` (4×4) to **`99.9 % / 97.7 %`**, recovering `29.01 dB` at 20 % and `27.76 dB` at 40 %.
 
 5. **162-d Forensic Descriptors & Calibrated Open-Set Gate (`descriptors_v2`, `CalibratedOpenSetDetector`)**:
-   Adding 25 multi-domain descriptors (8×8 2D-DCT spectral energy ratios, H/V and diagonal gradient anisotropy, multiplicative dark-vs-bright noise floor, unsharp overshoot, histogram zero-gaps, quantiles, and bit-plane lag-2 correlations) boosts unseen-attack open-set AUROC (Random Forest across all default covers) from `0.884` to **`0.930`**, increasing open-set rejection at 95 % in-distribution acceptance from **`34.4 %` to `56.6 %`**, while raising cover-disjoint RF accuracy from `97.64 %` to **`99.21 %`**.
+   Adding 25 multi-domain descriptors (8×8 2D-DCT spectral energy ratios, H/V and diagonal gradient anisotropy, multiplicative dark-vs-bright noise floor, unsharp overshoot, histogram zero-gaps, quantiles, and bit-plane lag-2 correlations) raises cover-disjoint RF accuracy from `97.64 %` to **`99.21 %`**.
+   **The open-set figures this entry used to quote are withdrawn.** It claimed
+   AUROC `0.884 → 0.930` and rejection `34.4 % → 56.6 %`. No command in the repo
+   produced those, no committed results file held them, and they reproduce under
+   neither feature set nor either split. `qwm classifier-benchmark` now measures
+   both gates on both feature sets and writes all four to
+   `results/classifier/benchmark/benchmark_summary.json`:
+
+   | features | split | AUROC | flagged unknown |
+   |---|---|---|---|
+   | 137-d `descriptors` | random (all covers in training) | `0.922` | `51.6 %` |
+   | 162-d `descriptors_v2` | random | `0.964` | `88.4 %` |
+   | 137-d `descriptors` | cover-disjoint | `0.789` | `24.9 %` |
+   | 162-d `descriptors_v2` | cover-disjoint | `0.813` | `19.4 %` |
+
+   So the direction of the withdrawn claim holds on the random split and is far
+   larger there than was claimed — but on the split that holds covers out, the
+   extra coordinates raise AUROC while *lowering* the rejection rate at a matched
+   95 % acceptance, `24.9 % → 19.4 %`. The honest summary is that these
+   coordinates help rank unknowns and do not help flag them once the cover is
+   unseen, which is the opposite of what a `56.6 %` headline implies.
 
 6. **Cover-Conditioned Open-Set Detection Under Disjoint Fit / Calibrate / Test Cover Groups (`conditioned`, `BackgroundOpenSetDetector`, `qwm openset-benchmark`)**:
    Under a protocol where each of five folds splits the 27 covers into three
@@ -431,11 +451,16 @@ v3 addresses the major structural, algorithmic, and quantum-simulation gaps left
    operating point for comparing arms, not a deployable setting; the deployed pair
    is `0.684` flagged at a realised `0.062`.
    **These are not comparable with item 5's open-set figures and no comparison is
-   offered.** Item 5's `0.930` / `56.6 %` were measured on a random split across
-   all default covers, do not appear in any committed results file, and do not
-   reproduce at this commit; an earlier version of this entry described them as
-   coming from one `StratifiedGroupKFold` fold and used them as the baseline this
-   item improves on, which was wrong twice over.
+   offered.** Those figures have themselves been withdrawn — see item 5 — and an
+   earlier version of this entry described them as coming from one
+   `StratifiedGroupKFold` fold and used them as the baseline this item improves
+   on, which was wrong twice over. The nearest honest comparison is the
+   cover-disjoint row now measured there: 162-d `descriptors_v2` with a
+   max-probability gate flags `19.4 %` of unseen attacks when the covers are
+   held out, against the `42.4 %` of `maxprob_v2` here. The protocols still
+   differ (one held-out cover group against five rotating folds, 20 covers
+   against 27, one threshold source against another), so read it as the same
+   direction, not as a like-for-like delta.
    **No p below `0.0625` is reachable and none is claimed.** Within a fold the
    eight reserved families share a model, a threshold and a known test set, so
    5 x 8 is five trials; the exact two-sided signed-rank p of all three headline

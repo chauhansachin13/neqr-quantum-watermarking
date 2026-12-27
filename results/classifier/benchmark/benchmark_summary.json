@@ -129,6 +129,136 @@
       }
     ]
   },
+  "open_set_v2": {
+    "threshold": 0.8195000000000003,
+    "known_accepted": 0.95,
+    "known_accuracy": 0.9933333333333333,
+    "unseen_rejected": 0.88375,
+    "auroc": 0.96416875,
+    "per_attack": [
+      {
+        "attack": "gaussian_blur",
+        "rejected_as_unknown": 1.0,
+        "mean_confidence": 0.5939,
+        "most_often_called": "jpeg_compression",
+        "share_called_that": 0.87
+      },
+      {
+        "attack": "sharpen",
+        "rejected_as_unknown": 1.0,
+        "mean_confidence": 0.4527999999999999,
+        "most_often_called": "text_addition",
+        "share_called_that": 0.4
+      },
+      {
+        "attack": "rescale",
+        "rejected_as_unknown": 1.0,
+        "mean_confidence": 0.5756,
+        "most_often_called": "jpeg_compression",
+        "share_called_that": 0.81
+      },
+      {
+        "attack": "gamma_correction",
+        "rejected_as_unknown": 0.98,
+        "mean_confidence": 0.5408,
+        "most_often_called": "no_attack",
+        "share_called_that": 0.84
+      },
+      {
+        "attack": "brightness",
+        "rejected_as_unknown": 0.6,
+        "mean_confidence": 0.7147000000000001,
+        "most_often_called": "cropping",
+        "share_called_that": 0.39
+      },
+      {
+        "attack": "speckle_noise",
+        "rejected_as_unknown": 0.52,
+        "mean_confidence": 0.7920000000000001,
+        "most_often_called": "gaussian_noise",
+        "share_called_that": 0.97
+      },
+      {
+        "attack": "motion_blur",
+        "rejected_as_unknown": 1.0,
+        "mean_confidence": 0.5192,
+        "most_often_called": "median_filter",
+        "share_called_that": 0.67
+      },
+      {
+        "attack": "contrast_stretch",
+        "rejected_as_unknown": 0.97,
+        "mean_confidence": 0.5413,
+        "most_often_called": "histogram_equalization",
+        "share_called_that": 0.91
+      }
+    ]
+  },
+  "open_set_cover_disjoint_v2": {
+    "threshold": 0.46,
+    "known_accepted": 0.9500542888165038,
+    "known_accuracy": 0.8849077090119435,
+    "unseen_rejected": 0.19375,
+    "auroc": 0.8128542345276872,
+    "per_attack": [
+      {
+        "attack": "gaussian_blur",
+        "rejected_as_unknown": 0.05,
+        "mean_confidence": 0.6412,
+        "most_often_called": "jpeg_compression",
+        "share_called_that": 0.94
+      },
+      {
+        "attack": "sharpen",
+        "rejected_as_unknown": 0.57,
+        "mean_confidence": 0.4584000000000001,
+        "most_often_called": "text_addition",
+        "share_called_that": 0.29
+      },
+      {
+        "attack": "rescale",
+        "rejected_as_unknown": 0.08,
+        "mean_confidence": 0.5863999999999999,
+        "most_often_called": "jpeg_compression",
+        "share_called_that": 0.88
+      },
+      {
+        "attack": "gamma_correction",
+        "rejected_as_unknown": 0.3,
+        "mean_confidence": 0.5324,
+        "most_often_called": "no_attack",
+        "share_called_that": 0.82
+      },
+      {
+        "attack": "brightness",
+        "rejected_as_unknown": 0.06,
+        "mean_confidence": 0.7284999999999999,
+        "most_often_called": "cropping",
+        "share_called_that": 0.36
+      },
+      {
+        "attack": "speckle_noise",
+        "rejected_as_unknown": 0.07,
+        "mean_confidence": 0.74,
+        "most_often_called": "gaussian_noise",
+        "share_called_that": 0.95
+      },
+      {
+        "attack": "motion_blur",
+        "rejected_as_unknown": 0.2,
+        "mean_confidence": 0.5133000000000001,
+        "most_often_called": "jpeg_compression",
+        "share_called_that": 0.58
+      },
+      {
+        "attack": "contrast_stretch",
+        "rejected_as_unknown": 0.22,
+        "mean_confidence": 0.566,
+        "most_often_called": "histogram_equalization",
+        "share_called_that": 0.81
+      }
+    ]
+  },
   "top_features": [
     [
       "median_res_zero",
@@ -199,5 +329,5 @@
     15,
     19
   ],
-  "build_time_s": 28.241268124998896
+  "build_time_s": 69.49772908299929
 }

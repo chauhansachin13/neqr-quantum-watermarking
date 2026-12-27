@@ -510,8 +510,13 @@ v2 while remaining 100% backward-compatible with v1 and v2 APIs.
   `CalibratedOpenSetDetector`): extends the 137-d descriptors with 2D-DCT sub-band
   energy ratios, gradient anisotropy, multiplicative dark/bright noise floor,
   unsharp overshoot, histogram zero-gaps, and bit-plane lag-2 correlations;
-  unseen-attack open-set AUROC improves from `0.884` to `0.930` (rejection at
-  95 % TPR improves from `34.4 %` to `56.6 %`).
+  cover-disjoint RF accuracy improves from `97.64 %` to `99.21 %`. (This entry
+  also claimed open-set AUROC `0.884 → 0.930` and rejection `34.4 % → 56.6 %`;
+  those are withdrawn — see item 5 of `docs/IMPROVEMENTS.md`. Measured, the 162-d
+  vector gives `0.964` / `88.4 %` on the random split and `0.813` / `19.4 %`
+  cover-disjoint, against the 137-d vector's `0.922` / `51.6 %` and `0.789` /
+  `24.9 %`: it raises AUROC on both splits but *lowers* the flagged share once
+  covers are held out.)
 - **Upgraded interactive web demo & CLI**: `qwm serve` now supports all 7 schemes,
   PNG downloads, OOD confidence flagging, shallow CLA + NEQR superposition
   readouts, and live `POST /api/nisq_block` T1/T2 noise simulation.

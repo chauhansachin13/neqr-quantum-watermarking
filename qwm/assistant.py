@@ -254,7 +254,7 @@ _CURATED_CHUNKS: tuple[KnowledgeChunk, ...] = (
             "I audited the paper's 9-class Random Forest (100 trees, `4,500` images, Table 18) and upgraded its feature engineering:\n"
             "• **Raw-Pixel Leak Audit:** When tested strictly on **unseen cover images** (`StratifiedGroupKFold`), the paper's 65,536-d raw pixels drop from their reported `96.56%` (random split) down to **`56.13%`** (`66.11%` random split).\n"
             "• **My 162-d Forensic Upgrade (`descriptors_v2`):** Combining statistical, 2D-DCT spectral, gradient anisotropy, median-residual, and bit-plane correlations raises cover-disjoint RF accuracy to **`99.21%`**!\n"
-            "• **Open-Set Unknown Attack Detection (`CalibratedOpenSetDetector`):** Flags unseen manipulations at **`0.930` AUROC** (`56.6%` unknown rejection while keeping `95%` of known attacks)."
+            "• **Open-Set Unknown Attack Detection (`CalibratedOpenSetDetector`):** Flags unseen manipulations at **`0.922` AUROC** (`51.6%` unknown rejection while keeping `95%` of known attacks) — on a split with every cover in training. Hold covers out and the same gate gives `0.789` AUROC and `24.9%`; `qwm openset-benchmark` measures `0.957` and `74.0%` under disjoint cover groups with a cover-conditioned background class."
         ),
         followups=(
             "Which attacks did you test on the images?",

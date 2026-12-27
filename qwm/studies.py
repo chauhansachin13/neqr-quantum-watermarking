@@ -387,7 +387,7 @@ def classifier_study(samples_per_class: int = 500, seed: int = 42, images: list[
     covers = [load_image(n, 256) for n in (images or default_image_set())]
     if verbose:
         print(f"building {samples_per_class * 9} attacked images from {len(covers)} covers ...")
-    data = build_benchmark_data(covers, samples_per_class, 256, seed, pixel_sizes=pixel_sizes, verbose=verbose)
+    data = build_benchmark_data(covers, samples_per_class, 256, seed, pixel_sizes=pixel_sizes, include_v2_descriptors=True, verbose=verbose)
     splits = benchmark_splits(data.y, data.groups, seed)
     feature_sets = {"descriptors": None, "pixels64": [RF_NAME, "Logistic regression", "SVM (RBF)"], "pixels256": [RF_NAME]}
     from qwm.classifier.benchmark import candidate_models
@@ -402,11 +402,29 @@ def classifier_study(samples_per_class: int = 500, seed: int = 42, images: list[
     ctr, cte = splits["cover_disjoint"]
     rf_g = make_classifier(seed).fit(Xd[ctr], data.y[ctr])
     open_set_g = open_set_evaluation(rf_g, Xd[cte], data.y[cte], Xu, nu)
+    # The same two gates on the 162-d descriptors_v2, because item 5 of
+    # docs/IMPROVEMENTS.md claimed an open-set gain from those 25 extra
+    # coordinates and no command in the repo produced it - the figures it quoted
+    # reproduce under neither feature set nor either split.  Measured here so
+    # the claim is backed by a committed artefact or corrected.
+    open_set_v2 = open_set_g_v2 = None
+    if "descriptors_v2" in data.features:
+        X2 = data.features["descriptors_v2"]
+        Xu2, nu2 = unseen_attack_samples(covers, unseen_per_attack, 256, seed + 1, feature_kind="descriptors_v2")
+        open_set_v2 = open_set_evaluation(make_classifier(seed).fit(X2[tr], data.y[tr]), X2[te], data.y[te], Xu2, nu2)
+        open_set_g_v2 = open_set_evaluation(make_classifier(seed).fit(X2[ctr], data.y[ctr]), X2[cte], data.y[cte], Xu2, nu2)
+        if verbose:
+            print(f"  open-set 137-d: AUROC {open_set['auroc']:.4f} random / {open_set_g['auroc']:.4f} cover-disjoint")
+            print(f"  open-set 162-d: AUROC {open_set_v2['auroc']:.4f} random / {open_set_g_v2['auroc']:.4f} cover-disjoint")
+            print(f"    flagged unknown: {open_set['unseen_rejected']:.4f} -> {open_set_v2['unseen_rejected']:.4f} (random), "
+                  f"{open_set_g['unseen_rejected']:.4f} -> {open_set_g_v2['unseen_rejected']:.4f} (cover-disjoint)")
     importances = top_features(rf, k=15)
     out = {
         "models": pd.DataFrame(rows),
         "open_set": open_set,
         "open_set_cover_disjoint": open_set_g,
+        "open_set_v2": open_set_v2,
+        "open_set_cover_disjoint_v2": open_set_g_v2,
         "top_features": importances,
         "n_samples": int(len(data.y)),
         "n_covers": data.n_covers,
