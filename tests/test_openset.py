@@ -1145,6 +1145,7 @@ def test_each_overlap_draw_really_draws_different_parameters():
     """``draws`` was a no-op: seven of the eight reserved families and nine of the
     twelve surrogates ignore ``seed``, so every draw was byte-identical and the
     overlap was measured at one default setting, not over the corpus's ranges."""
+    import qwm.classifier.surrogates as S
     from qwm.attacks import apply_unseen_attack, random_unseen_params
 
     # at 64 px clahe's clip limit saturates and adjacent draws collide, which is a
@@ -1157,6 +1158,38 @@ def test_each_overlap_draw_really_draws_different_parameters():
     for name in SURROGATE_FAMILIES:
         outs = [apply_surrogate(cover, name, seed=int(rng.integers(0, 2**31 - 1)), **random_surrogate_params(name, rng)) for _ in range(4)]
         assert any(not np.array_equal(outs[0], o) for o in outs[1:]), f"{name} is identical across parameter draws"
+
+    # The above shows the helpers vary with their parameters.  This shows
+    # surrogate_overlap actually draws them - both sweeps, each caught on its own,
+    # since dropping only one still leaves the other varying the margin.
+    import qwm.attacks as A
+
+    seen: dict[str, list] = {"reserved": [], "surrogate": []}
+    real_unseen, real_surrogate = A.random_unseen_params, S.random_surrogate_params
+
+    def spy_unseen(name, rng):
+        params = real_unseen(name, rng)
+        seen["reserved"].append((name, tuple(sorted(params.items()))))
+        return params
+
+    def spy_surrogate(name, rng):
+        params = real_surrogate(name, rng)
+        seen["surrogate"].append((name, tuple(sorted(params.items()))))
+        return params
+
+    A.random_unseen_params = spy_unseen
+    S.random_surrogate_params = spy_surrogate
+    try:
+        S.surrogate_overlap(OFFLINE_COVERS[:2], size=64, draws=3, top=96, seed=0)
+    finally:
+        A.random_unseen_params, S.random_surrogate_params = real_unseen, real_surrogate
+
+    for side, families in (("reserved", UNSEEN_ATTACKS), ("surrogate", SURROGATE_FAMILIES)):
+        calls = seen[side]
+        assert calls, f"surrogate_overlap never drew {side} parameters"
+        assert len(calls) == 2 * 3 * len(families), f"{side}: {len(calls)} draws, expected 2 covers x 3 draws x {len(families)} families"
+        varied = {name for name, _ in calls if len({p for n, p in calls if n == name}) > 1}
+        assert len(varied) >= len(families) - 1, f"{side}: only {sorted(varied)} drew more than one parameter set"
 
 
 def test_cluster_bootstrap_refuses_the_one_input_it_exists_to_prevent():
