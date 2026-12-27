@@ -84,6 +84,10 @@ how much of that is recognising distortions the model has seen something like.
   returning `503`. The donor now falls back to a deterministic numpy-only
   pattern, and a new test blocks the network *and* empties the image cache to
   reproduce the `501` against the old code.
+- **[`scripts/check.sh`](scripts/check.sh)** runs everything CI's `tests` job runs,
+  in the same order. The security lint is a separate `ruff` invocation from the
+  ordinary one and runs *before* the tests; running only the first locally let a
+  commit fail every job on every platform on one `S112` with no test executed.
 - **57 tests** in [`tests/test_openset.py`](tests/test_openset.py). Fifteen of
   them exist because two rounds of adversarial review mutated this module and
   ran the suite: calibrating on the *test* knowns, feeding every arm one feature
