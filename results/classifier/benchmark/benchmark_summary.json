@@ -259,6 +259,72 @@
       }
     ]
   },
+  "open_set_cover_disjoint_all_folds": {
+    "descriptors": [
+      {
+        "fold": 0,
+        "auroc": 0.7888735070575461,
+        "unseen_rejected": 0.24875,
+        "known_accuracy": 0.8653637350705755
+      },
+      {
+        "fold": 1,
+        "auroc": 0.7733203976034857,
+        "unseen_rejected": 0.22,
+        "known_accuracy": 0.9586056644880174
+      },
+      {
+        "fold": 2,
+        "auroc": 0.7319248633879781,
+        "unseen_rejected": 0.22,
+        "known_accuracy": 0.9475409836065574
+      },
+      {
+        "fold": 3,
+        "auroc": 0.9302704545454545,
+        "unseen_rejected": 0.69625,
+        "known_accuracy": 0.9939393939393939
+      },
+      {
+        "fold": 4,
+        "auroc": 0.8133414766558088,
+        "unseen_rejected": 0.255,
+        "known_accuracy": 0.9695982627578719
+      }
+    ],
+    "descriptors_v2": [
+      {
+        "fold": 0,
+        "auroc": 0.8128542345276872,
+        "unseen_rejected": 0.19375,
+        "known_accuracy": 0.8849077090119435
+      },
+      {
+        "fold": 1,
+        "auroc": 0.8600483387799566,
+        "unseen_rejected": 0.305,
+        "known_accuracy": 0.9673202614379085
+      },
+      {
+        "fold": 2,
+        "auroc": 0.87558674863388,
+        "unseen_rejected": 0.43625,
+        "known_accuracy": 1.0
+      },
+      {
+        "fold": 3,
+        "auroc": 0.9837628787878788,
+        "unseen_rejected": 0.9475,
+        "known_accuracy": 1.0
+      },
+      {
+        "fold": 4,
+        "auroc": 0.9176723669923996,
+        "unseen_rejected": 0.6725,
+        "known_accuracy": 0.996742671009772
+      }
+    ]
+  },
   "top_features": [
     [
       "median_res_zero",
@@ -329,5 +395,5 @@
     15,
     19
   ],
-  "build_time_s": 69.49772908299929
+  "build_time_s": 69.53855912499421
 }

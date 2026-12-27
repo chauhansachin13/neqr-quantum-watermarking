@@ -513,10 +513,11 @@ v2 while remaining 100% backward-compatible with v1 and v2 APIs.
   cover-disjoint RF accuracy improves from `97.64 %` to `99.21 %`. (This entry
   also claimed open-set AUROC `0.884 → 0.930` and rejection `34.4 % → 56.6 %`;
   those are withdrawn — see item 5 of `docs/IMPROVEMENTS.md`. Measured, the 162-d
-  vector gives `0.964` / `88.4 %` on the random split and `0.813` / `19.4 %`
-  cover-disjoint, against the 137-d vector's `0.922` / `51.6 %` and `0.789` /
-  `24.9 %`: it raises AUROC on both splits but *lowers* the flagged share once
-  covers are held out.)
+  vector gives `0.964` / `88.4 %` on the random split and `0.890 ± 0.058` /
+  `51.1 % ± 27.0` over all five cover-disjoint folds, against the 137-d vector's
+  `0.922` / `51.6 %` and `0.808 ± 0.067` / `32.8 % ± 18.5`. The direction holds
+  on both splits — 5 of 5 folds on AUROC, 4 of 5 on the flagged share — but
+  neither published figure is one this codebase produces.)
 - **Upgraded interactive web demo & CLI**: `qwm serve` now supports all 7 schemes,
   PNG downloads, OOD confidence flagging, shallow CLA + NEQR superposition
   readouts, and live `POST /api/nisq_block` T1/T2 noise simulation.

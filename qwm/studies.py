@@ -378,6 +378,7 @@ def classifier_study(samples_per_class: int = 500, seed: int = 42, images: list[
         benchmark_splits,
         build_benchmark_data,
         compare_models,
+        cover_disjoint_folds,
         open_set_evaluation,
         top_features,
         unseen_attack_samples,
@@ -408,16 +409,34 @@ def classifier_study(samples_per_class: int = 500, seed: int = 42, images: list[
     # reproduce under neither feature set nor either split.  Measured here so
     # the claim is backed by a committed artefact or corrected.
     open_set_v2 = open_set_g_v2 = None
+    disjoint_folds: dict[str, list[dict]] = {}
     if "descriptors_v2" in data.features:
         X2 = data.features["descriptors_v2"]
         Xu2, nu2 = unseen_attack_samples(covers, unseen_per_attack, 256, seed + 1, feature_kind="descriptors_v2")
         open_set_v2 = open_set_evaluation(make_classifier(seed).fit(X2[tr], data.y[tr]), X2[te], data.y[te], Xu2, nu2)
         open_set_g_v2 = open_set_evaluation(make_classifier(seed).fit(X2[ctr], data.y[ctr]), X2[cte], data.y[cte], Xu2, nu2)
+        # ``benchmark_splits`` hands back ONE cover-disjoint fold, and that fold
+        # is not representative: on the published corpus it is the only one of
+        # the five where the 162-d vector flags *fewer* unknowns than the 137-d
+        # one, so a conclusion drawn from it alone inverts the comparison.  All
+        # five are measured and the mean is what the write-ups quote.
+        for kind, Xk, Xuk, nuk in (("descriptors", Xd, Xu, nu), ("descriptors_v2", X2, Xu2, nu2)):
+            for i, (ftr, fte) in enumerate(cover_disjoint_folds(data.y, data.groups, seed)):
+                r = open_set_evaluation(make_classifier(seed).fit(Xk[ftr], data.y[ftr]), Xk[fte], data.y[fte], Xuk, nuk)
+                disjoint_folds.setdefault(kind, []).append({"fold": i, "auroc": r["auroc"], "unseen_rejected": r["unseen_rejected"], "known_accuracy": r["known_accuracy"]})
         if verbose:
-            print(f"  open-set 137-d: AUROC {open_set['auroc']:.4f} random / {open_set_g['auroc']:.4f} cover-disjoint")
-            print(f"  open-set 162-d: AUROC {open_set_v2['auroc']:.4f} random / {open_set_g_v2['auroc']:.4f} cover-disjoint")
-            print(f"    flagged unknown: {open_set['unseen_rejected']:.4f} -> {open_set_v2['unseen_rejected']:.4f} (random), "
-                  f"{open_set_g['unseen_rejected']:.4f} -> {open_set_g_v2['unseen_rejected']:.4f} (cover-disjoint)")
+            print(f"  open-set 137-d: AUROC {open_set['auroc']:.4f} random / {open_set_g['auroc']:.4f} cover-disjoint (fold 0)")
+            print(f"  open-set 162-d: AUROC {open_set_v2['auroc']:.4f} random / {open_set_g_v2['auroc']:.4f} cover-disjoint (fold 0)")
+            print(f"    flagged unknown: {open_set['unseen_rejected']:.4f} -> {open_set_v2['unseen_rejected']:.4f} (random)")
+            for kind in ("descriptors", "descriptors_v2"):
+                rs = disjoint_folds[kind]
+                au = float(np.mean([r["auroc"] for r in rs])), float(np.std([r["auroc"] for r in rs]))
+                fl = float(np.mean([r["unseen_rejected"] for r in rs])), float(np.std([r["unseen_rejected"] for r in rs]))
+                print(f"    all 5 cover-disjoint folds, {kind:14s}: AUROC {au[0]:.4f}+-{au[1]:.4f}  flagged {fl[0]:.4f}+-{fl[1]:.4f}")
+            v1 = disjoint_folds["descriptors"]
+            v2 = disjoint_folds["descriptors_v2"]
+            more = sum(b["unseen_rejected"] > a["unseen_rejected"] for a, b in zip(v1, v2, strict=True))
+            print(f"    162-d flags more unknowns in {more}/5 cover-disjoint folds (fold 0, the one benchmark_splits returns, is not one of them)")
     importances = top_features(rf, k=15)
     out = {
         "models": pd.DataFrame(rows),
@@ -425,6 +444,7 @@ def classifier_study(samples_per_class: int = 500, seed: int = 42, images: list[
         "open_set_cover_disjoint": open_set_g,
         "open_set_v2": open_set_v2,
         "open_set_cover_disjoint_v2": open_set_g_v2,
+        "open_set_cover_disjoint_all_folds": disjoint_folds or None,
         "top_features": importances,
         "n_samples": int(len(data.y)),
         "n_covers": data.n_covers,

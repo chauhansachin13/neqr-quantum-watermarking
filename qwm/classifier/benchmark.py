@@ -128,6 +128,24 @@ def benchmark_splits(y: np.ndarray, groups: np.ndarray, seed: int = 42) -> dict[
     return {"random": (np.sort(tr), np.sort(te)), "cover_disjoint": (gtr, gte)}
 
 
+def cover_disjoint_folds(y: np.ndarray, groups: np.ndarray, seed: int = 42) -> list[tuple[np.ndarray, np.ndarray]]:
+    """All five cover-disjoint folds, of which :func:`benchmark_splits` returns the first.
+
+    That one fold is not a stand-in for the five.  On the published corpus it is
+    the only fold where the 162-d descriptor vector flags *fewer* unknown attacks
+    than the 137-d one, so a comparison read off it alone reverses the sign of
+    the comparison read off the mean.
+    """
+    idx = np.arange(len(y))
+    sgkf = StratifiedGroupKFold(n_splits=5, shuffle=True, random_state=seed)
+    folds = []
+    for tr, te in sgkf.split(idx, y, groups):
+        if set(groups[tr]) & set(groups[te]):
+            raise RuntimeError("cover-disjoint fold leaked group identifiers")
+        folds.append((tr, te))
+    return folds
+
+
 def candidate_models(seed: int = 42) -> dict[str, object]:
     """The forest of Table 18 and six standard baselines."""
     return {

@@ -422,15 +422,22 @@ v3 addresses the major structural, algorithmic, and quantum-simulation gaps left
    |---|---|---|---|
    | 137-d `descriptors` | random (all covers in training) | `0.922` | `51.6 %` |
    | 162-d `descriptors_v2` | random | `0.964` | `88.4 %` |
-   | 137-d `descriptors` | cover-disjoint | `0.789` | `24.9 %` |
-   | 162-d `descriptors_v2` | cover-disjoint | `0.813` | `19.4 %` |
+   | 137-d `descriptors` | cover-disjoint, mean of 5 folds | `0.808 ± 0.067` | `32.8 % ± 18.5` |
+   | 162-d `descriptors_v2` | cover-disjoint, mean of 5 folds | `0.890 ± 0.058` | `51.1 % ± 27.0` |
 
-   So the direction of the withdrawn claim holds on the random split and is far
-   larger there than was claimed — but on the split that holds covers out, the
-   extra coordinates raise AUROC while *lowering* the rejection rate at a matched
-   95 % acceptance, `24.9 % → 19.4 %`. The honest summary is that these
-   coordinates help rank unknowns and do not help flag them once the cover is
-   unseen, which is the opposite of what a `56.6 %` headline implies.
+   So the *direction* of the withdrawn claim holds on both splits — the extra
+   coordinates raise AUROC in 5 of 5 cover-disjoint folds and the flagged share
+   in 4 of 5 — but neither the `0.930` nor the `56.6 %` is a number this
+   codebase produces, and the fold spread is as wide as the effect.
+   **A first attempt at this correction quoted one fold and inverted the
+   conclusion.** `benchmark_splits` returns `next(sgkf.split(...))`, and on this
+   corpus that fold is the only one of five where the 162-d vector flags *fewer*
+   unknowns (`19.4 %` against `24.9 %`) — so a correction built on it concluded
+   that these coordinates do not help flag unknowns once the cover is unseen,
+   which the other four folds contradict. `cover_disjoint_folds()` now measures
+   all five, and the per-fold rows are written to
+   `open_set_cover_disjoint_all_folds` so the single-fold figures cannot be
+   mistaken for the mean again.
 
 6. **Cover-Conditioned Open-Set Detection Under Disjoint Fit / Calibrate / Test Cover Groups (`conditioned`, `BackgroundOpenSetDetector`, `qwm openset-benchmark`)**:
    Under a protocol where each of five folds splits the 27 covers into three
@@ -456,11 +463,14 @@ v3 addresses the major structural, algorithmic, and quantum-simulation gaps left
    `StratifiedGroupKFold` fold and used them as the baseline this item improves
    on, which was wrong twice over. The nearest honest comparison is the
    cover-disjoint row now measured there: 162-d `descriptors_v2` with a
-   max-probability gate flags `19.4 %` of unseen attacks when the covers are
-   held out, against the `42.4 %` of `maxprob_v2` here. The protocols still
-   differ (one held-out cover group against five rotating folds, 20 covers
-   against 27, one threshold source against another), so read it as the same
-   direction, not as a like-for-like delta.
+   max-probability gate flags `51.1 % ± 27.0` of unseen attacks when the covers
+   are held out, against the `42.4 % ± 28.8` of `maxprob_v2` here. Both are
+   means over five folds with a spread as wide as the gap between them, and the
+   protocols still differ (threshold from the test fold against threshold from
+   held-out calibration covers; 20 covers against 27; 800 unknown images built
+   from every cover against 240-288 per fold built only from that fold's test
+   covers), so the two are not a like-for-like delta and no gain is claimed from
+   the difference.
    **No p below `0.0625` is reachable and none is claimed.** Within a fold the
    eight reserved families share a model, a threshold and a known test set, so
    5 x 8 is five trials; the exact two-sided signed-rank p of all three headline

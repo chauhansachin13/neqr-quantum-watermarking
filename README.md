@@ -518,14 +518,22 @@ and changing only the protocol:
 | 162-d `descriptors_v2`, max-probability gate | Flagged unknown |
 |---|---|
 | random split, threshold from the test fold (all 20 covers in training) | `88.4 %` |
-| one held-out cover group, threshold from the test fold | `19.4 %` |
-| 5 rotating folds, threshold from held-out *calibration* covers (`maxprob_v2` below) | `42.4 %` |
+| held-out cover group, threshold from the test fold, mean of all 5 folds | `51.1 % ± 27.0` |
+| 5 rotating folds, threshold from held-out *calibration* covers (`maxprob_v2` below) | `42.4 % ± 28.8` |
 
-So the protocol is worth far more than the features here: the same gate on the
-same vector reads `88.4 %` or `19.4 %` depending only on whether a cover was held
-out. The `42.4 %` in between is not a compromise between them — it is a different
-and harder question, since its threshold comes from covers the model never
-trained on *and* never scores.
+So holding a cover out costs most of what the random split appears to deliver,
+and taking the threshold from covers the model neither trains on nor scores
+costs a little more again. The spread is as wide as the gap, which is the point
+of quoting it.
+
+**The middle row is a mean over five folds, and quoting one fold would have
+inverted the comparison.** `benchmark_splits` returns `next(sgkf.split(...))` —
+one cover-disjoint fold — and on this corpus that fold is the *only* one of the
+five where the 162-d vector flags fewer unknowns than the 137-d one (`19.4 %`
+against `24.9 %`). Over all five it flags **more** in 4 of 5 (`51.1 %` against
+`32.8 %`) and scores a higher AUROC in 5 of 5. `cover_disjoint_folds()` now
+measures all five and the command prints the mean; the single-fold figures are
+still written out, labelled as fold 0.
 
 The new command fixes the protocol first and only then changes the method. Each
 fold splits the 27 covers into three **disjoint** groups: one trains the model,
