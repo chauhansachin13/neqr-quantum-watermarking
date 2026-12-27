@@ -60,8 +60,10 @@ how much of that is recognising distortions the model has seen something like.
   other five precisely the five least detected (`0.411`-`0.858`), with no
   overlap. The rank correlation across the eight is `0.67` on the
   mean margin and `0.60` on the worst cover (`spearman_rho`, computed by the
-  command) — both lower than the `0.70`/`0.71` the superseded metric gave, so
-  the fair metric tracks detection *less* closely, not more. Removing the three smoothing surrogates drops the flagged share
+  command). It moved in two steps and in opposite directions: making the metric
+  fair took the mean-margin figure from `0.70` to `0.76`, and the
+  `contrast_stretch` no-op fix then took it to `0.67` — that fix alone accounts
+  for the whole of the second move. Removing the three smoothing surrogates drops the flagged share
   `0.740 → 0.536`.
 - **That metric was wrong three times, and all three versions' numbers are
   withdrawn.** Each fix reproduced the same sampling asymmetry one level down.

@@ -395,7 +395,9 @@ def surrogate_overlap(
                 # only meaningful against a baseline given the same N tries, and
                 # doing nothing admits no tries.  So this credits the attacker
                 # with no parameter search and reports what a surrogate family
-                # typically achieves.  ``draws`` now only sharpens the estimate.
+                # typically achieves.  ``draws`` now only sharpens ``margin_db``
+                # - but NOT ``margin_db_worst_cover``, which is a minimum over
+                # per-cover estimates and so rises as their noise shrinks.
                 top_psnr = float(np.mean([[psnr(s, r) for s in souts] for r in routs]))
                 key = (sname, rname)
                 # the subtraction happens inside this cover, never across covers

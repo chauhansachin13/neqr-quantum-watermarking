@@ -661,12 +661,16 @@ matters for deployment — flagged share at the calibrated threshold `+0.193`.
 
   *The finding itself survived unchanged: the same three families, the same
   closest surrogate (`box_blur` for all three), the same exact partition against
-  detection rate. But **the rank correlation fell**, `0.70 → 0.67` on the mean
-  margin and `0.71 → 0.60` on the worst cover. Part of that is the fix below:
-  the old `contrast_stretch` row was `−1.54` almost entirely because of one
-  cover, and correcting it moved that family up the margin ranking while its
-  detection rate stayed near the bottom. The honest reading is that the fair
-  metric tracks detection **less** closely than the biased one did, not more.*
+  detection rate. The rank correlation moved in **two separate steps, in
+  opposite directions**, and quoting only the endpoints hides that. Making the
+  metric fair *raised* the mean-margin correlation, `0.70 → 0.76`, while barely
+  touching the worst-cover one, `0.71 → 0.69`. The `contrast_stretch` fix below
+  then lowered both, `0.76 → 0.67` and `0.69 → 0.60` — and that fix accounts for
+  **all** of the second move, not part of it: `contrast_stretch` is the only row
+  whose numbers changed, and correcting it alone reproduces `0.667` and `0.595`
+  exactly. So the fair metric tracks detection *better* than the biased one did;
+  what lowered the published figure was removing an artefact that had been
+  holding it up.*
 
   *One floor is still there, in a different statistic.* `margin_db` is
   draws-independent, but `margin_db_worst_cover` is a **minimum over 27 noisy

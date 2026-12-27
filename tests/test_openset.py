@@ -1386,12 +1386,16 @@ def test_a_transform_that_does_nothing_scores_zero_at_every_draws():
     """The identity case: a surrogate that reproduces the cover exactly must
     score 0.00 however many draws there are.
 
-    Necessary but nowhere near sufficient, and this test used to be the only
-    guard on the metric. An identity surrogate's draws are byte-identical, so
-    any max over them collapses to a single value by construction - which is
-    exactly the degenerate case a max-over-draws floor cannot show up in. It
-    passes verbatim on both superseded versions of the metric. The real guard
-    is the varying-surrogate test below."""
+    One of **two** guards, and the only one that catches the metric's first
+    defect - a max over covers minus a mean over covers, whose floor does not
+    depend on ``draws`` at all and which the varying-surrogate test below does
+    not detect. It earns its place.
+
+    What it cannot do is catch the later two defects: an identity surrogate's
+    draws are byte-identical, so any max over them collapses to a single value
+    by construction, which is exactly the degenerate case a max-over-draws floor
+    cannot show up in. It passes verbatim on both of those. That is what the
+    varying-surrogate test below is for. Each catches what the other cannot."""
     import qwm.classifier.surrogates as S
 
     real_families, real_apply, real_params = S.SURROGATE_FAMILIES, S.apply_surrogate, S.random_surrogate_params
@@ -1430,9 +1434,12 @@ def test_more_draws_do_not_inflate_the_margin_of_a_surrogate_whose_draws_vary():
     bound it was testing, making it flaky against the correct metric and weak
     against the broken one.
 
-    Measured over the seeds below, draws 1 -> 8: the current metric moves by a
-    fraction of a dB, the round-4 version by roughly ``+17`` and the round-3
-    version by roughly ``+41``. The ``2.0`` bound sits well clear of both."""
+    Measured with THIS statistic over the seeds below, draws 1 -> 8: the current
+    metric climbs ``+0.07 dB``, the round-5 version ``+14.51`` and the round-4
+    version ``+27.79``. The ``2.0`` bound sits two orders of magnitude above the
+    first and an order below the others. (Earlier numbers in this docstring,
+    ``+17`` and ``+41``, were measured with the superseded max-over-eight
+    statistic and were carried over unchanged when the statistic was replaced.)"""
     import cv2
 
     import qwm.classifier.surrogates as S
