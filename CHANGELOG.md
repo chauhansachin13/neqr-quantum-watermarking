@@ -5,92 +5,91 @@
 Dissertation Part-2, fifth piece: **an attack classifier that can say "I don't
 know this one", measured under a protocol that can see its own failure.** The
 published `51.6 %` flagged-as-unknown figure was produced three ways that
-flattered it; fixing the protocol first, and only then changing the method,
-takes the flagged share to **`0.719` of unknown attacks at a matched 5 %
-false-flag rate** — and publishes what it costs.
+flattered it. Fixing the protocol first, and only then changing the method,
+takes the flagged share to **`0.740` of unknown attacks at a matched 5 %
+false-flag rate** and **`0.684` at the honestly calibrated one** — and publishes
+how much of that is recognising distortions the model has seen something like.
 
 - **New `qwm openset-benchmark`** ([`qwm/classifier/openset_eval.py`](qwm/classifier/openset_eval.py)):
   five folds, each splitting the 27 covers into **three disjoint groups** — one
-  fits the model, a second sets the threshold, a third is scored, with the
-  calibration duty rotating by fold so no cover sets the threshold in most of
-  them. `6,156` images, `49 s` end to end on ten cores. Writes the per-fold and
-  per-family tables, the per-known-class false-flag table, the feature and
-  fusion ablations, the coverage matrix, the cover-similarity check and a figure.
+  fits the model, a second sets the threshold, a third is scored. The
+  calibration group is a contiguous quarter of the remainder rotated by the
+  fold, so 21 of 27 covers take a turn and none does it more than twice. `6,156`
+  images, `54 s` end to end on ten cores.
 - **Three defects fixed in the published protocol**, each confirmed in the code
   before it was changed: unseen-attack images were drawn from *all* covers and
-  scored against a cover-disjoint forest ([`qwm/studies.py`](qwm/studies.py)
-  line 400 feeding line 404); the threshold was read off the test fold
-  ([`benchmark.py::open_set_evaluation`](qwm/classifier/benchmark.py)); and the
-  whole cover-disjoint story rested on `next(sgkf.split(...))`, one fold of
-  five. The old functions are **untouched** so every number already in the
-  report stays reproducible.
-- **Cover-conditioned descriptors** ([`qwm/classifier/conditioned.py`](qwm/classifier/conditioned.py)):
-  232-d. The 110 coordinates of `descriptors_v2` that describe the *picture*
-  are dropped; a signed, bounded comparison against a pseudo-cover and two 8×8
-  grids (residual, saturation) take their place. The comparison is
-  `(v − vp) / (|v| + |vp| + ε)`, not a log of magnitudes: motion blur at 0° and
-  at 90° must not look alike, and the numerator of a magnitude ratio is unsigned.
-- **An explicit background class** ([`qwm/classifier/openset.py`](qwm/classifier/openset.py),
-  [`qwm/classifier/surrogates.py`](qwm/classifier/surrogates.py)): a tenth "none
-  of these" label trained on 12 surrogate families disjoint from both the nine
-  known classes and the eight reserved ones, weighted so the whole pool counts
-  as one known class. The nine-way answer is still `argmax` over the known
-  columns, so it never becomes "background". Columns are found through
-  `estimator.classes_`, and a fold missing a known class is refused rather than
-  silently mis-scored.
-- **Measured, against the published arm on the same folds**: AUROC `+0.080` and
-  flagged share `+0.406`, five of five folds favouring it on both. Both changes
-  help alone and compose. Closed-set accuracy on unseen covers goes
-  `0.960 → 0.975`.
+  scored against a cover-disjoint forest; the threshold was read off the test
+  fold; and the whole cover-disjoint story rested on `next(sgkf.split(...))`.
+  The old functions are **untouched** so every published number stays
+  reproducible.
+- **Cover-conditioned descriptors** ([`conditioned.py`](qwm/classifier/conditioned.py)):
+  232-d. The 110 coordinates of `descriptors_v2` that describe the *picture* are
+  dropped; a signed, bounded comparison against a pseudo-cover and two 8×8 grids
+  take their place. Decomposed on the same folds, dropping the content
+  coordinates is worth `+0.015` AUROC and adding the ratio and grid blocks
+  `+0.023`, both 5/5 folds.
+- **An explicit background class** ([`openset.py`](qwm/classifier/openset.py),
+  [`surrogates.py`](qwm/classifier/surrogates.py)): a tenth "none of these"
+  label trained on 12 surrogate families, weighted so the whole pool counts as
+  one known class. The nine-way answer is still `argmax` over the known columns.
+- **Measured against the published arm on the same folds**, all five folds
+  favouring it on all three: AUROC `+0.070`, flagged share at the matched
+  operating point `+0.315`, flagged share at the calibrated threshold `+0.193`.
+  Closed-set accuracy goes `0.960 → 0.974`, and the mean false-flag rate over
+  the nine known classes *falls* `0.110 → 0.062`.
 - **The statistics are exact, and the earlier bootstrap CI was wrong.** An
-  adversarial review of this release caught it: a percentile bootstrap of a mean
-  over five fold differences is a convex combination of those five, so it cannot
-  contain zero once they share a sign — its realised coverage at n = 5 is about
-  `0.84`, and an interval excluding zero reads as a rejection at `α = 0.05`,
-  which is precisely what five paired folds cannot earn. `cluster_bootstrap` now
-  reports every per-fold difference, both sign counts, ties counted as ties, and
-  an **exact** two-sided signed-rank p from enumerating all `2**n` sign patterns
-  ([`exact_signed_rank_p`](qwm/classifier/openset_eval.py), checked against
-  scipy for n = 3…8). Both headline comparisons sit at the `0.0625` floor, which
-  is above `0.05`; the resampled range is still printed, under a name that is not
-  "confidence interval", for its width alone.
-- **What this does not claim.** The "flagged at a matched 5 % false-flag rate"
-  column takes its threshold from the *test* knowns, which is defect 2 above; it
-  is kept as an ROC operating point for comparing arms and is now labelled as
-  such, always beside the honestly calibrated number. Calibration transfers well
-  in four folds of five (20 of 25 arm-folds at or below nominal, median `0.006`)
-  and fails in one (fold 0, `0.35`–`0.38` for every arm). Removing the smoothing
-  surrogates drops the flagged share from `0.719` to `0.504`, so part of the gain
-  is transfer from near-duplicates rather than detection of novelty.
-- **Three results that went against the design they came from**, all reported:
-  the cover-conditioned features do *not* transfer their threshold worse than the
-  baseline; pruning the five surrogate families that duplicate a known class does
-  *not* cut false alarms (`0.084` either way) and costs `0.012` AUROC, so they are
-  kept; and the 52 distortion coordinates that were kept are *more*
-  cover-determined (η² `0.666`) than the 110 content coordinates that were
-  dropped (`0.578`) — the gain comes from the grids (`0.291`, against a measured
-  chance floor of `0.081`), not from per-coordinate invariance.
-- **The cover pool checks itself.** Disjoint cover *indices* are not disjoint
-  pictures: `cover_similarity()` reports the most correlated pairs with every
-  run, and the top one — `cameraman` / `camera`, `r = +0.549` against `0.401` for
-  the next — is two frames of the same photograph arriving from two image sets.
-  They are kept, because dropping one re-shuffles every fold and a control
-  dropping an unrelated cover moves the headline equally, but the pair is now
-  published beside the disjointness claim.
-- **Not wired into PhotoShield, for a measured reason.** At the deployed
-  threshold `26.1 %` of *un-attacked* images from an unseen cover are flagged as
-  unknown, against `8.4 %` averaged over the nine classes (the published gate
-  already flags `10.4 %`, and `no_attack` is the hardest class for both). The app
-  keeps the max-probability gate; this item is a report.
-- **Out of scope, deliberately**: no new cover images (several candidates are
-  smaller than 256 px and the loader would upscale them, which is what `rescale`
-  — one of the eight reserved families — looks like), no procedural covers, and
-  no numpy-only export (the extractor needs scipy at call time).
-- **49 tests** in [`tests/test_openset.py`](tests/test_openset.py). Nine of them
-  exist because the same review mutated this module and ran the suite: calibrating
-  on the *test* knowns, feeding every arm one feature matrix, and disabling each
-  of the three filters on the background class all left the old suite green.
-  Every one of those mutations now fails a test by name.
+  adversarial review caught it: a percentile bootstrap of a mean over five fold
+  differences cannot contain zero once they share a sign, so an interval
+  excluding zero read as a rejection at `α = 0.05` — precisely what five paired
+  folds cannot earn. `cluster_bootstrap` now reports every per-fold difference,
+  both sign counts, ties counted as ties, and an **exact** two-sided signed-rank
+  p from enumerating all `2**n` sign patterns, with the floor computed from the
+  non-zero differences the p actually uses. All three headline comparisons sit
+  at the `0.0625` floor, which is above `0.05`.
+- **How much of this is near-duplicate transfer is now measured, not assumed.**
+  `check_disjoint()` compares names; new `surrogate_overlap()` compares pictures
+  and reports, per reserved family, the surrogate that comes closest. Three of
+  the eight are nearly reproduced (`rescale` by `box_blur`, `+12.9 dB` closer
+  than the clean cover; `gaussian_blur` by `bilateral`, `+12.3 dB`;
+  `motion_blur` by `bilateral`, `+5.2 dB`) and those three are the three best
+  detected; the rank correlation across the eight is `0.76`. Removing the three
+  smoothing surrogates drops the flagged share `0.740 → 0.536`.
+- **The near-duplicate cover pair is disclosed and its control is run.**
+  `cover_similarity()` reports `cameraman` / `camera` at `r = +0.549` against
+  `|r| ≤ 0.401` for every other pair; new `drop_cover_control()` re-runs the
+  headline without that cover and without an unrelated one, so "dropping the
+  twin moves the headline no more than dropping an ordinary cover" is a
+  measurement (`0.038` against `0.046` of flagged share) rather than an
+  assertion.
+- **Four results that went against the design they came from**, all reported:
+  the cover-conditioned features do *not* transfer their threshold worse than
+  the baseline; pruning the five surrogate families that duplicate a known class
+  makes false alarms *worse* (`0.062 → 0.091`) and costs `0.010` AUROC, so they
+  are kept; the 52 kept distortion coordinates are *more* cover-determined
+  (η² `0.666`, chance floor `0.081`) than the 110 content coordinates dropped
+  (`0.578`); and five folds cannot choose between the 232-d vector and the two
+  180-d views containing a grid block (`keep_grid` `−0.005` AUROC at 3/5 folds,
+  p = `0.8125`; `ratio_grid` `−0.0002` at 3/5, p = `1.0`), so the full vector
+  ships because it is the superset, not because the data chose it.
+- **Not wired into PhotoShield.** One cover group in five breaks calibration
+  badly enough to flag a quarter of clean photos (fold 0 realises `0.27`–`0.38`
+  against a nominal `0.05`), which is a worse failure in an app than in a table,
+  and the gain is concentrated on families a surrogate nearly reproduces. The
+  app keeps the max-probability gate; this item is a report.
+- **A real bug in the shipped server, found by this work's own CI.** A local
+  attack picks a donor picture for the splice; the donor came from a download,
+  with a *scikit-image* sample as the only fallback — so in the in-browser build,
+  where scikit-image is absent, an unreachable mirror turned a splice into a
+  `501 "needs install"`. It surfaced as a Windows CI failure while the mirror was
+  returning `503`. The donor now falls back to a deterministic numpy-only
+  pattern, and a new test blocks the network *and* empties the image cache to
+  reproduce the `501` against the old code.
+- **57 tests** in [`tests/test_openset.py`](tests/test_openset.py). Fifteen of
+  them exist because two rounds of adversarial review mutated this module and
+  ran the suite: calibrating on the *test* knowns, feeding every arm one feature
+  matrix, disabling each filter on the background class, deleting the tie
+  handling in the exact p, and dropping the background sample weights all left
+  earlier suites green. Every one of those mutations now fails a test by name.
 
 ## 3.6.0
 

@@ -971,15 +971,24 @@ def test_tied_magnitudes_get_average_ranks_and_scipy_is_not_the_oracle_there():
     magnitudes tie, and says so nowhere, so these expectations are enumerated by
     hand instead.
     """
-    # |d| all equal -> every rank is 2.0, W+ in {0,2,4,6}; observed 2 (one positive),
-    # centre 3, |2-3| = 1, and all 8 patterns are at least 1 away, so p = 1.0
+    # |d| = 1,1,1,2 -> average ranks 2,2,2,4, sum 10, centre 5; the three positives
+    # give W+ = 6, and every one of the 16 sign patterns is at least 1 from the
+    # centre, so p = 1.0.  Taking the tie group's HIGHEST rank instead (3,3,3,4)
+    # moves the centre to 6.5 and the answer to 0.625, so this case pins .mean().
+    assert exact_signed_rank_p(np.array([1.0, 1.0, 1.0, -2.0])) == pytest.approx(1.0)
+    # same magnitudes, two positives: W+ = 4, p = 1.0 again.  The tie group's
+    # LOWEST rank (1,1,1,4) would give 0.875, so this case pins it from below.
+    assert exact_signed_rank_p(np.array([1.0, 1.0, -1.0, -2.0])) == pytest.approx(1.0)
+    # |d| all equal -> every rank is 2.0; W+ = 2, centre 3, all 8 patterns >= 1 away
     assert exact_signed_rank_p(np.array([2.0, -2.0, -2.0])) == pytest.approx(1.0)
     # |d| = 1,1,2,3,4 -> ranks 1.5,1.5,3,4,5; one negative at rank 1.5
     assert exact_signed_rank_p(np.array([1.0, -1.0, 2.0, 3.0, 4.0])) == pytest.approx(0.1875)
     # order must not matter
-    tied = np.array([1.0, -1.0, 2.0, 3.0, 4.0])
-    assert exact_signed_rank_p(tied) == pytest.approx(exact_signed_rank_p(tied[::-1]))
-    assert exact_signed_rank_p(tied) == pytest.approx(exact_signed_rank_p(np.array([3.0, 2.0, -1.0, 4.0, 1.0])))
+    for tied in (np.array([1.0, -1.0, 2.0, 3.0, 4.0]), np.array([1.0, 1.0, 1.0, -2.0])):
+        assert exact_signed_rank_p(tied) == pytest.approx(exact_signed_rank_p(tied[::-1]))
+    assert exact_signed_rank_p(np.array([1.0, -1.0, 2.0, 3.0, 4.0])) == pytest.approx(
+        exact_signed_rank_p(np.array([3.0, 2.0, -1.0, 4.0, 1.0]))
+    )
     # replacing average ranks with the raw order would change this answer
     assert exact_signed_rank_p(np.array([1.0, -1.0, 2.0, 3.0, 4.0])) != pytest.approx(0.125)
 

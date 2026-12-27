@@ -130,6 +130,47 @@ print(json.dumps(out))
 """
 
 
+def test_a_local_attack_works_with_no_network_and_no_scikit_image(tmp_path):
+    """The donor picture for a splice used to come from a download, with a
+    scikit-image sample as the only fallback - so with the mirror unreachable the
+    in-browser build answered a splice with 501 "needs install"."""
+    blocked = ("qiskit", "qiskit_aer", "matplotlib", "pandas", "sklearn", "scipy", "skimage", "joblib", "pylatexenc", "PIL")
+    script = """
+import json, pathlib, sys, urllib.request
+for name in {blocked!r}:
+    sys.modules[name] = None
+def no_network(*a, **k):
+    raise OSError("no network in this test")
+urllib.request.urlopen = no_network          # nothing may be downloaded either
+from qwm import data
+data.DATA_DIR = pathlib.Path({empty!r})      # and nothing is cached on disk
+from qwm.web import browser
+browser.boot()
+def call(method, path, body=None):
+    r = json.loads(browser.call(method, path, json.dumps(body) if body is not None else None))
+    return r["status"], r.get("json", r.get("base64"))
+status, emb = call("POST", "/api/embed", {{"image": "gradient", "mode": "recovery-dual", "key": "k", "nonce": "abcd1234"}})
+sid = emb["session"]
+out = {{"embed": status}}
+for name in ("splice", "text_overlay", "blackout"):
+    out[name] = call("POST", "/api/attack", {{"session": sid, "kind": "local", "name": name, "seed": 5}})[0]
+status, ver = call("POST", "/api/verify", {{"session": sid}})
+out["verify"] = [status, ver["verdict"]]
+print(json.dumps(out))
+"""
+    proc = subprocess.run(  # noqa: S603 - our own interpreter and our own script
+        [sys.executable, "-c", textwrap.dedent(script).format(blocked=blocked, empty=str(tmp_path / "no_images"))],
+        capture_output=True,
+        text=True,
+        timeout=240,
+    )
+    assert proc.returncode == 0, proc.stderr[-2000:]
+    out = json.loads(proc.stdout.strip().splitlines()[-1])
+    assert out["embed"] == 200
+    assert out["splice"] == out["text_overlay"] == out["blackout"] == 200, out
+    assert out["verify"] == [200, "tampered"]
+
+
 def test_main_flows_need_only_numpy_and_opencv():
     """Protect, edit, check and repair must run with every heavy library missing (this is the in-browser build)."""
     blocked = ("qiskit", "qiskit_aer", "matplotlib", "pandas", "sklearn", "scipy", "skimage", "joblib", "pylatexenc", "PIL")

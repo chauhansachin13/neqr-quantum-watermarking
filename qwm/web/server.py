@@ -386,10 +386,20 @@ class DemoApp:
             label = "hand edit"
         elif kind == "local":
             name = req["name"]
-            try:
-                donor = load_image("baboon" if s["source"] != "baboon" else "camera", SIZE)
-            except Exception:  # the standard set is not downloaded and there is no network
-                donor = load_image("moon" if s["source"] != "moon" else "coins", SIZE)
+            donor = None
+            for candidate in (("baboon", "camera"), ("moon", "coins")):
+                pick = candidate[0] if s["source"] != candidate[0] else candidate[1]
+                try:
+                    donor = load_image(pick, SIZE)
+                    break
+                except Exception:  # not downloaded, no network, or scikit-image is absent
+                    continue
+            if donor is None:
+                # The in-browser build has neither a download nor scikit-image, and a
+                # splice needs *some* second picture: synthesise one from numpy alone,
+                # deterministically, so this endpoint keeps working with no network.
+                yy, xx = np.mgrid[0:SIZE, 0:SIZE]
+                donor = (((xx // 8 + yy // 8) % 2) * 160 + ((xx * yy) % 96)).astype(np.uint8)
             attacked, _ = apply_manipulation(name, base, rng, donor, float(req.get("fraction", 0.2)))
             label = PRETTY[name]
         elif kind == "none":

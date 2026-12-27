@@ -395,7 +395,7 @@ def without_cover(data: OpenSetData, name: str) -> OpenSetData:
         groups=np.asarray([renumber[int(g)] for g in data.groups[keep_rows]]),
         kind=data.kind[keep_rows],
         family=data.family[keep_rows],
-        cover_names=remaining,
+        cover_names=tuple(remaining),
         features={k: v[keep_rows] for k, v in data.features.items()},
         size=data.size,
     )

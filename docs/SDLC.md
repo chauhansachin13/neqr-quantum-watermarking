@@ -51,7 +51,7 @@ flowchart LR
 ## 4. Testing & Quality Assurance Strategy
 
 - **Lint & Security**: `ruff check qwm tests scripts` + `ruff check --select S qwm` (Bandit security subset).
-- **Automated Unit/Integration + Coverage**: `pytest --cov=qwm --cov-fail-under=85 -q` (`356` tests covering exact gate truth tables, unitary equivalence, blind recovery, open-set forensics, NISQ simulation, CLI, HTTP errors, the server-free bridge and the light import path).
+- **Automated Unit/Integration + Coverage**: `pytest --cov=qwm --cov-fail-under=85 -q` (`365` tests covering exact gate truth tables, unitary equivalence, blind recovery, open-set forensics, NISQ simulation, CLI, HTTP errors, the server-free bridge and the light import path).
 - **Live demo check**: `python scripts/build_site.py _site` then `node scripts/browser_check.mjs _site --train` runs the built site under Node with the same Pyodide as the page: protect, edit, repair, check, then the classifier (trained there) and the assistant.
 - **Browser & Responsive E2E**: Interactive desktop (`1440×900`) and mobile (`390×844`) Playwright verification of custom PNG upload, brush painting, blind recovery, NISQ charts, theme switching, and Paper Tables.
 - **Notebook & Reproducibility**: All `13` cells in [`notebooks/walkthrough.ipynb`](../notebooks/walkthrough.ipynb) and `QUICK=1 OFFLINE=1 bash scripts/reproduce_all.sh`.
