@@ -1382,6 +1382,88 @@ def test_cover_disjoint_folds_really_are_five_disjoint_folds():
     assert all(np.array_equal(np.sort(a[1]), np.sort(b[1])) for a, b in zip(other, direct7, strict=True))
 
 
+def test_a_reserved_draw_that_leaves_the_cover_untouched_is_dropped_and_counted():
+    """A no-op attack draw is excluded, recorded, and excluded from BOTH terms.
+
+    ``psnr`` returns a 99 dB sentinel for identical images, ~80 dB above a
+    typical value, so one no-op draw swamps a mean of six. It happens for real:
+    ``contrast_stretch`` is the identity on the ``horse`` cover, where it
+    supplied 98 % of that family's published margin.
+
+    Three separate things are pinned here, because each was a mutation that
+    survived the whole suite before this test existed:
+
+    1. that the filter exists at all - no test's cover list contained ``horse``,
+       so deleting the filter outright changed nothing;
+    2. that a PARTIAL no-op is recorded, not just an all-draws one, since a
+       cover whose margin rests on one surviving draw of six still reported the
+       full ``n_covers`` with nothing to say so;
+    3. that the baseline and the surrogate term are measured over the SAME
+       surviving draws. Filtering one side and not the other reproduces this
+       project's recurring sampling asymmetry one level further down, and it is
+       invisible in every other assertion in this file.
+    """
+    import qwm.attacks as A
+    import qwm.classifier.surrogates as S
+
+    target = "gaussian_blur"
+    real = A.apply_unseen_attack
+
+    def _noop_first(n_noop):
+        box = {"i": 0}
+
+        def patched(img, name, **kw):
+            if name != target:
+                return real(img, name, **kw)
+            box["i"] += 1
+            # A byte-identical return: exactly what the real attack does on a
+            # cover whose percentiles already span the full range.
+            return img.copy() if box["i"] <= n_noop else real(img, name, **kw)
+
+        return patched
+
+    def _run(n_noop, draws=4):
+        with mock.patch.object(A, "apply_unseen_attack", _noop_first(n_noop)):
+            rows = S.surrogate_overlap(OFFLINE_COVERS[:1], size=64, draws=draws, top=96, seed=5)
+        return next(r for r in rows if r["reserved"] == target)
+
+    clean = _run(0)
+    assert clean["draws_dropped_as_no_ops"] == {}, "nothing was a no-op, so nothing should be recorded"
+    assert clean["covers_where_the_attack_was_a_no_op"] == []
+
+    # (1) and (2): a partial no-op is both dropped and recorded.
+    partial = _run(2)
+    assert partial["draws_dropped_as_no_ops"] == {OFFLINE_COVERS[0]: 2}, (
+        "two of four reserved draws left the cover untouched and the row does not say so"
+    )
+    # Not an all-draws no-op, so the cover is not in the all-draws list.
+    assert partial["covers_where_the_attack_was_a_no_op"] == []
+
+    # (3) the decisive one. The two surviving draws are draws 3 and 4 in both
+    # runs - same parameters, same RNG consumption, since the patch changes only
+    # which image comes back. So the margin must stay in the same place. Were
+    # the baseline measured over all four draws while the surrogate term used
+    # the two survivors, the two 99 dB sentinels would lift the baseline by
+    # roughly 2 * (99 - 30) / 4 = +34 dB and the margin would collapse by about
+    # as much.
+    assert abs(partial["margin_db"] - clean["margin_db"]) < 10.0, (
+        f"margin moved {partial['margin_db'] - clean['margin_db']:+.2f} dB when two of four "
+        f"reserved draws were dropped ({clean['margin_db']:+.2f} -> {partial['margin_db']:+.2f}); "
+        "the baseline and the surrogate term are not being measured over the same draws"
+    )
+
+    # And an all-draws no-op removes the family altogether rather than scoring it.
+    with mock.patch.object(A, "apply_unseen_attack", _noop_first(4)):
+        rows = S.surrogate_overlap(OFFLINE_COVERS[:1], size=64, draws=4, top=96, seed=5)
+    assert not [r for r in rows if r["reserved"] == target], (
+        "the attack was the identity on every draw of the only cover, so it has reproduced "
+        "nothing and must not be scored"
+    )
+    assert all(r["covers_where_the_attack_was_a_no_op"] == [] for r in rows), (
+        "the all-draws list is per reserved family, so an unaffected family's list stays empty"
+    )
+
+
 def test_a_transform_that_does_nothing_scores_zero_at_every_draws():
     """The identity case: a surrogate that reproduces the cover exactly must
     score 0.00 however many draws there are.
@@ -1411,6 +1493,19 @@ def test_a_transform_that_does_nothing_scores_zero_at_every_draws():
                 f"{sorted({r['margin_db'] for r in rows})} instead of 0.00 - the metric has a floor again"
             )
             assert {r["margin_db_worst_cover"] for r in rows} == {0.0}
+            # The one field computed from the RAW per-cover margins rather than
+            # the rounded ones.  ``top_psnr`` means over a 2-D array where the
+            # baseline means over a 1-D one, so the identity case lands 1 to 3
+            # ULP either side of zero instead of exactly on it, and a strict
+            # ``> 0`` on the raw value counted 42 of 213 exact ties as wins - a
+            # row reporting "no better than doing nothing" and "beats doing
+            # nothing on every cover" at the same time.  This is the degenerate
+            # case that field has to get right, and it is the write-ups' basis
+            # for "clears zero on every cover".
+            assert {r["n_covers_above_zero"] for r in rows} == {0}, (
+                f"draws={draws}: a transform that does nothing is counted as beating "
+                f"doing nothing on {sorted({r['n_covers_above_zero'] for r in rows})} covers"
+            )
     finally:
         S.SURROGATE_FAMILIES, S.apply_surrogate, S.random_surrogate_params = real_families, real_apply, real_params
 
@@ -1428,18 +1523,24 @@ def test_more_draws_do_not_inflate_the_margin_of_a_surrogate_whose_draws_vary():
     passes.
 
     The statistic is the margin for ONE named reserved family, averaged over
-    several seeds. An earlier version took the max over all eight families at a
-    single seed, which is a selection max over eight noisy estimates taken at
-    two different noise levels - its own sampling noise was comparable to the
-    bound it was testing, making it flaky against the correct metric and weak
-    against the broken one.
+    twenty seeds. Two earlier versions of it were themselves too noisy to carry
+    the bound, and this is the measurement that settled the third:
 
-    Measured with THIS statistic over the seeds below, draws 1 -> 8: the current
-    metric climbs ``+0.07 dB``, the round-5 version ``+14.51`` and the round-4
-    version ``+27.79``. The ``2.0`` bound sits two orders of magnitude above the
-    first and an order below the others. (Earlier numbers in this docstring,
-    ``+17`` and ``+41``, were measured with the superseded max-over-eight
-    statistic and were carried over unchanged when the statistic was replaced.)"""
+    - taking the max over all eight families at a single seed is a selection max
+      over eight noisy estimates at two different noise levels;
+    - averaging one family over THREE seeds is still not enough. Sweeping 60
+      seeds in overlapping windows, the correct metric's climb at three seeds
+      has a spread of ``2.54 dB`` against a ``2.0`` bound and reaches ``2.0`` in
+      11 of 58 windows - the test would have failed about one run in five, and
+      the shipped triple only happened to sit at ``+0.07``. At twenty seeds no
+      window of 41 reaches ``2.0`` and the worst is ``+1.84``.
+
+    So: twenty seeds, and a bound of ``4.0`` rather than ``2.0``, which leaves
+    ``2.2 dB`` over the worst window measured. Measured at seeds 0-19,
+    draws 1 -> 8: the current metric moves ``-2.04 dB``, the round-5 version
+    climbs ``+10.17`` and the round-4 version ``+20.67``. The bound sits 6.0 dB
+    above the first and 6.2 dB below the next, so it separates them with room on
+    both sides. Cost: 0.5 s."""
     import cv2
 
     import qwm.classifier.surrogates as S
@@ -1459,17 +1560,19 @@ def test_more_draws_do_not_inflate_the_margin_of_a_surrogate_whose_draws_vary():
     S.apply_surrogate = _varying
     S.random_surrogate_params = lambda name, rng: {"sigma": float(rng.uniform(0.3, 6.0))}
     try:
-        # one named family, averaged over seeds - not a max over eight families
-        # at one seed, which carries as much noise as the bound it is checking
+        # One named family, averaged over TWENTY seeds.  Three was not enough:
+        # the dominant noise is a single surrogate draw at ``draws=1`` with
+        # sigma anywhere in U(0.3, 6.0) (sd 5.26 dB against 1.35 at draws=8),
+        # and averaging three seeds cuts that by only sqrt(3).
         scored = {}
         for draws in (1, 8):
             vals = []
-            for sd in (3, 11, 29):
+            for sd in range(20):
                 rows = S.surrogate_overlap(OFFLINE_COVERS[:2], size=64, draws=draws, top=96, seed=sd)
                 vals.append(next(r["margin_db"] for r in rows if r["reserved"] == "gaussian_blur"))
             scored[draws] = sum(vals) / len(vals)
         climb = scored[8] - scored[1]
-        assert climb < 2.0, (
+        assert climb < 4.0, (
             "the margin climbs with draws on its own: "
             + ", ".join(f"draws={d} -> {v:+.2f} dB" for d, v in scored.items())
             + f" (a climb of {climb:+.2f} dB). Something on the surrogate side is a "

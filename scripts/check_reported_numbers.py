@@ -77,14 +77,22 @@ def main() -> int:
     od = s["surrogate_closeness_vs_detection"]
 
     def q(x: float, nd: int = 2) -> str:
-        """Round the way the documents do, half away from zero.
+        """Round the way the documents do: on the decimal the number is written
+        as, half away from zero.
 
-        Python's ``:.2f`` rounds half to even on the *binary* value, so a stored
-        ``0.595`` formats as ``0.59`` where the write-ups say ``0.60``, and
-        ``0.85`` as ``0.8``. That one-digit gap has produced a false failure in
-        this script twice. Decimal on ``repr(x)`` gets the documents' answer.
+        ``:.2f`` rounds the *binary* value to nearest, and a stored ``0.595`` is
+        really 0.59499999999999997 - strictly below the midpoint - so it formats
+        as ``0.59`` where the write-ups, reading the decimal, say ``0.60``;
+        ``0.85`` is 0.84999999999999998 and formats as ``0.8`` at one place.
+        (Neither is a true tie, so half-to-even is not what does it, as an
+        earlier version of this docstring claimed.) That one-digit gap has
+        produced a false failure in this script twice. Quantizing ``repr(x)``,
+        the shortest decimal that round-trips, gets the documents' answer.
+
+        Note the ASCII hyphen on a negative: for anything that can be signed,
+        use :func:`dnum`, which writes the minus sign the documents use.
         """
-        return str(Decimal(repr(x)).quantize(Decimal("1." + "0" * nd), rounding=ROUND_HALF_UP))
+        return str(Decimal(repr(float(x))).quantize(Decimal("1." + "0" * nd), rounding=ROUND_HALF_UP))
 
     def dnum(x: float, nd: int = 2) -> str:
         """As the documents write it: a true minus sign, not a hyphen."""
@@ -180,11 +188,16 @@ def main() -> int:
         # the no-op fix: the one cover an attack leaves untouched, and what
         # dropping it did to that family's margin
         ("README.md", f"Its margin went `{dnum(-1.54)} \u2192 {dnum(cs['margin_db'])}` and its worst cover"),
-        ("README.md", f"`{dnum(-40.89)} \u2192 {dnum(cs['margin_db_worst_cover'])}`"),
-        ("README.md", f"scored on `{cs['n_covers']}`"),
+        # bound to the family, as row() is: these two were bare numbers, and
+        # re-attributing them to gaussian_blur left the check passing
+        ("README.md", f"`contrast_stretch` is now scored on `{cs['n_covers']}`"),
+        ("README.md", f"Its margin went `{dnum(-1.54)} \u2192 {dnum(cs['margin_db'])}` and its worst cover\n  `{dnum(-40.89)} \u2192 {dnum(cs['margin_db_worst_cover'])}`"),
         # the two rank correlations, which BOTH fell - pin them together so a
         # future edit cannot quote only the one that reads better
-        ("README.md", f"`{q(od['spearman_margin_vs_flagged'])}` on the mean margin and `{q(od['spearman_worst_cover_vs_flagged'])}` on the worst cover"),
+        # dnum, not q: a Spearman over eight families is one sign flip from
+        # negative, and q writes an ASCII hyphen where the documents write a
+        # minus sign - a false failure reading "the number moved" when it has not
+        ("README.md", f"`{dnum(od['spearman_margin_vs_flagged'])}` on the mean margin and `{dnum(od['spearman_worst_cover_vs_flagged'])}` on the worst cover"),
         # the open-set gate the assistant quotes to users
 
         ("qwm/assistant.py", f"`{b['open_set']['unseen_rejected'] * 100:.1f}%` at `{b['open_set']['auroc']:.3f}` AUROC on a random split"),
@@ -263,10 +276,29 @@ def main() -> int:
     # they fail when the caveat is deleted, which is how a known limitation
     # quietly stops being disclosed. They are listed apart from `structural`
     # above so nobody mistakes them for two-sided checks.
+    # Each pin is ONE CONTIGUOUS span carrying the claim's subject AND its
+    # direction.  Pinning a lead-in plus a second fragment was not enough: the
+    # caveat could be reversed outright ("the claim holds at every setting
+    # tried... withdrawn") with both fragments kept verbatim, or the paragraph
+    # deleted and the fragments re-housed in an unrelated section, and the check
+    # still passed.  A span that states the claim cannot be satisfied by text
+    # that denies it.
     disclosures = [
-        ("README.md", "at `draws = 2`, `motion_blur`'s worst", "the worst-cover statistic's draws sensitivity"),
-        ("README.md", "only two families clear zero everywhere", "that the every-cover claim flips at draws = 2"),
-        ("README.md", "identity on the `horse` cover", "the no-op attack that distorted contrast_stretch"),
+        (
+            "README.md",
+            "the claim is **not** draws-free: at `draws = 2`, `motion_blur`'s worst\n  cover is `\u22120.50` and only two families clear zero everywhere, against three at",
+            "the worst-cover statistic's draws sensitivity, and that the every-cover claim flips at draws = 2",
+        ),
+        (
+            "README.md",
+            "`contrast_stretch` is the\n  identity on the `horse` cover",
+            "the no-op attack that distorted contrast_stretch",
+        ),
+        (
+            "README.md",
+            "An attack that leaves a cover untouched has\n  reproduced nothing, so those draws are now dropped",
+            "why the no-op draws are dropped rather than scored",
+        ),
     ]
     for doc, text, what in disclosures:
         if text not in body.setdefault(doc, read(doc)):

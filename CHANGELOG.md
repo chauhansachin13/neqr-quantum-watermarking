@@ -82,6 +82,19 @@ how much of that is recognising distortions the model has seen something like.
   in the suite: the identity case catches version 1 and nothing else, because an
   identity surrogate's draws are byte-identical and every max over them
   collapses; versions 2 and 3 need a surrogate whose draws genuinely vary.
+  Two further faults sat outside the formula, where no amount of
+  re-deriving it would have found them, and both came out of mutation-testing
+  the fix: recording only an **all-draws** no-op hid the partial case, where a
+  cover's margin rested on one or two surviving draws while the row still
+  reported the full cover count (`draws_dropped_as_no_ops` now reports it per
+  cover); and `n_covers_above_zero` tested the **unrounded** per-cover margin
+  where every other field rounds to 2 dp, so the identity case — landing 1 to 3
+  ULP either side of zero, because the surrogate term means over a 2-D array
+  while the baseline means over a 1-D one — counted `42` of `213` exact ties as
+  wins. Four mutations of this code passed the whole suite before a test was
+  written that inserts a no-op draw deliberately, among them filtering the
+  surrogate side while leaving the baseline over every draw: the same sampling
+  asymmetry again, one level further down.
   `mean_psnr_db` and `clean_vs_reserved_db` are means over the
   same covers so the three stay coherent; `draws` now varies the parameters
   (seven of the eight reserved families and nine of the twelve surrogates ignore
@@ -168,12 +181,18 @@ how much of that is recognising distortions the model has seen something like.
   is exactly constant and its shape moments are `0/0`; and the calibration
   rotation's in-code comment said "24 of 27" where the code, the committed splits
   and all three write-ups say 21.
-- **67 tests** in [`tests/test_openset.py`](tests/test_openset.py). Fifteen of
-  them exist because two rounds of adversarial review mutated this module and
+- **68 tests** in [`tests/test_openset.py`](tests/test_openset.py). Sixteen of
+  them exist because five rounds of adversarial review mutated this module and
   ran the suite: calibrating on the *test* knowns, feeding every arm one feature
   matrix, disabling each filter on the background class, deleting the tie
-  handling in the exact p, and dropping the background sample weights all left
-  earlier suites green. Every one of those mutations now fails a test by name.
+  handling in the exact p, dropping the background sample weights, reading only
+  the first surrogate draw, removing the no-op-attack filter outright, keeping
+  that filter but dropping its bookkeeping, filtering the surrogate side while
+  leaving the baseline over every draw, and counting an exactly tied margin as a
+  win all left earlier suites green. Every one of those mutations now fails a
+  test by name. Two of them needed a test that *inserts* a no-op draw rather
+  than one that reasons about the formula, which is why the fault survived the
+  round that introduced the fix.
   The background-weighting test checks the weights the estimator is *handed*
   rather than how a forest responds to them: the first version asserted the
   response and measured 0.3231 against 0.3207 on one CI platform where this

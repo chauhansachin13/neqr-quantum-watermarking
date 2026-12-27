@@ -400,6 +400,7 @@
       "margin_db_cover_spread": 1.34,
       "n_covers_above_zero": 27,
       "n_covers": 27,
+      "draws_dropped_as_no_ops": {},
       "covers_where_the_attack_was_a_no_op": []
     },
     {
@@ -412,6 +413,7 @@
       "margin_db_cover_spread": 1.36,
       "n_covers_above_zero": 27,
       "n_covers": 27,
+      "draws_dropped_as_no_ops": {},
       "covers_where_the_attack_was_a_no_op": []
     },
     {
@@ -424,6 +426,7 @@
       "margin_db_cover_spread": 0.8,
       "n_covers_above_zero": 27,
       "n_covers": 27,
+      "draws_dropped_as_no_ops": {},
       "covers_where_the_attack_was_a_no_op": []
     },
     {
@@ -436,6 +439,7 @@
       "margin_db_cover_spread": 0.01,
       "n_covers_above_zero": 0,
       "n_covers": 27,
+      "draws_dropped_as_no_ops": {},
       "covers_where_the_attack_was_a_no_op": []
     },
     {
@@ -448,6 +452,9 @@
       "margin_db_cover_spread": 0.03,
       "n_covers_above_zero": 0,
       "n_covers": 26,
+      "draws_dropped_as_no_ops": {
+        "horse": 6
+      },
       "covers_where_the_attack_was_a_no_op": [
         "horse"
       ]
@@ -462,6 +469,7 @@
       "margin_db_cover_spread": 0.21,
       "n_covers_above_zero": 0,
       "n_covers": 27,
+      "draws_dropped_as_no_ops": {},
       "covers_where_the_attack_was_a_no_op": []
     },
     {
@@ -474,6 +482,7 @@
       "margin_db_cover_spread": 0.05,
       "n_covers_above_zero": 0,
       "n_covers": 27,
+      "draws_dropped_as_no_ops": {},
       "covers_where_the_attack_was_a_no_op": []
     },
     {
@@ -486,12 +495,14 @@
       "margin_db_cover_spread": 0.27,
       "n_covers_above_zero": 0,
       "n_covers": 27,
+      "draws_dropped_as_no_ops": {},
       "covers_where_the_attack_was_a_no_op": []
     }
   ],
   "surrogate_closeness_vs_detection": {
     "n_families": 8,
-    "n_covers": 27,
+    "n_covers_min": 26,
+    "n_covers_max": 27,
     "spearman_margin_vs_flagged": 0.667,
     "spearman_worst_cover_vs_flagged": 0.595,
     "families_above_zero_margin": [
@@ -1871,6 +1882,6 @@
       "smallest_reachable_two_sided_p": 0.25
     }
   ],
-  "build_time_s": 26.458365416998276,
-  "study_time_s": 5.0757229999871925
+  "build_time_s": 29.05387679199339,
+  "study_time_s": 5.473602249985561
 }

@@ -748,7 +748,12 @@ def open_set_study(
             fams = [p[0] for p in pairs]
             overlap_vs_detection = {
                 "n_families": len(pairs),
-                "n_covers": closest[0]["n_covers"],
+                # the range, not the first row's count: a family whose attack
+                # was a no-op on some cover is scored on fewer, and publishing
+                # the highest-margin row's figure as the study-wide one read as
+                # 27 while contrast_stretch was scored on 26
+                "n_covers_min": min(r["n_covers"] for r in closest),
+                "n_covers_max": max(r["n_covers"] for r in closest),
                 "spearman_margin_vs_flagged": round(float(spearman_rho([p[1] for p in pairs], [caught[f] for f in fams])), 3),
                 "spearman_worst_cover_vs_flagged": round(float(spearman_rho([p[2] for p in pairs], [caught[f] for f in fams])), 3),
                 "families_above_zero_margin": [p[0] for p in pairs if p[1] > 0.0],
@@ -759,7 +764,12 @@ def open_set_study(
                 print(
                     f"    closeness vs detection: Spearman {od['spearman_margin_vs_flagged']:+.3f} on the mean margin, "
                     f"{od['spearman_worst_cover_vs_flagged']:+.3f} on the worst cover "
-                    f"({od['n_families']} families over {od['n_covers']} covers)"
+                    f"({od['n_families']} families over "
+                    + (
+                        f"{od['n_covers_max']} covers)"
+                        if od["n_covers_min"] == od["n_covers_max"]
+                        else f"{od['n_covers_min']}-{od['n_covers_max']} covers, a family whose attack was a no-op on some cover is scored on fewer)"
+                    )
                 )
                 print(
                     f"    {len(od['families_above_zero_on_every_cover'])} of {od['n_families']} families are closer to a "

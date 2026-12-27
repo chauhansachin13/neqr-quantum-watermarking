@@ -59,7 +59,11 @@ jobs:
           qwm verify _ci/qwm/keyed.png --mode keyed --key ci-key --nonce ci
           qwm tamper-study --images camera,coins,moon --repeats 1 --out _ci/qwm/tamper
           qwm ft --physical-errors 1e-3,1e-4 --images 64x64 --out _ci/qwm/ft
-          qwm openset-benchmark --size 64 --per-class 2 --per-surrogate 1 --per-unknown 1 --covers 6 --jobs 1 --quiet --out _ci/qwm/openset
+          # No --quiet: the default, verbose path is the one the README tells a
+          # reader to run, and it was the only unexercised path in the command.
+          # A KeyError in its summary print survived the whole 375-test suite and
+          # a green CI, because every caller here passed --quiet.
+          qwm openset-benchmark --size 64 --per-class 2 --per-surrogate 1 --per-unknown 1 --covers 6 --jobs 1 --out _ci/qwm/openset
           python -c "import json, threading, urllib.request; from qwm.web.server import make_server; h,_=make_server('127.0.0.1',0,prepare_classifier=False); t=threading.Thread(target=h.serve_forever,daemon=True); t.start(); r=json.loads(urllib.request.urlopen(f'http://127.0.0.1:{h.server_address[1]}/api/health').read()); h.shutdown(); assert r['status']=='ok' and r['version']"
 
   launcher:

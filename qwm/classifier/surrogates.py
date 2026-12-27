@@ -323,6 +323,32 @@ def surrogate_overlap(
     collapses and it passes defects 2 and 3 verbatim; those need a surrogate
     whose draws genuinely vary.  Both are in the suite.
 
+    Two further defects, found after the metric itself was right, because
+    neither lives in the formula:
+
+    4. An attack that is the *identity* on some cover.  ``psnr`` returns a
+       ``99 dB`` sentinel for identical images, so one such draw swamps a mean
+       of six: ``contrast_stretch`` is ``x -> x`` on ``horse``, and that one
+       cover supplied 98 % of the family's published margin.  Such draws are
+       dropped and the count is reported in ``draws_dropped_as_no_ops``.
+       Recording only the all-draws case was not enough either - a cover whose
+       margin rested on one surviving draw of six still reported the full
+       ``n_covers`` with nothing to say so.
+    5. ``n_covers_above_zero`` compared the *raw* per-cover margin against zero
+       where every other field rounds to 2 dp.  ``top_psnr`` means over a 2-D
+       array while the baseline means over a 1-D one, so the identity case lands
+       1 to 3 ULP either side of zero rather than on it, and 42 of 213 exactly
+       tied margins were counted as wins - a row could report "no better than
+       doing nothing" and "beats doing nothing on every cover" at once.
+
+    Defects 4 and 5 are also why the guards are what they are.  Neither of the
+    two metric guards covers them: removing the no-op filter outright, keeping
+    it but dropping its bookkeeping, filtering the surrogate side while leaving
+    the baseline over all draws, and counting ties as wins ALL passed the full
+    suite until a test was written that puts a no-op draw in deliberately.  That
+    third one is this project's recurring sampling asymmetry one level further
+    down, and nothing else in the suite can see it.
+
     A pair whose ``margin_db`` is positive is one where the surrogate family
     typically lands closer to the reserved attack than doing nothing does, so
     the background class has seen something like it.  ``margin_db_worst_cover``
@@ -341,8 +367,11 @@ def surrogate_overlap(
     margins: dict[tuple[str, str], list[float]] = {}
     best_abs: dict[tuple[str, str], list[float]] = {}
     clean_ref: dict[str, list[float]] = {name: [] for name in UNSEEN_ATTACKS}
-    # (cover, reserved family) pairs where the attack left the cover untouched
-    skipped_no_ops: list[tuple[str, str]] = []
+    # (cover, reserved family) -> how many of its ``draws`` the attack left
+    # untouched.  Counting only the all-draws case would hide the partial one,
+    # where a cover's margin quietly rests on one or two surviving draws while
+    # the row still reports the full ``n_covers``.
+    skipped_no_ops: dict[tuple[str, str], int] = {}
     for cover_name in cover_names:
         cover = load_image(cover_name, size)
         reserved = {}
@@ -360,9 +389,11 @@ def surrogate_overlap(
             # 98 % of the published contrast_stretch margin and the whole of its
             # -40.89 dB worst cover.  Dropped, and counted in the result so the
             # drop is visible rather than silent.
-            outs = [o for o in outs if not np.array_equal(o, cover)]
+            kept = [o for o in outs if not np.array_equal(o, cover)]
+            if len(kept) != len(outs):
+                skipped_no_ops[(cover_name, name)] = len(outs) - len(kept)
+            outs = kept
             if not outs:
-                skipped_no_ops.append((cover_name, name))
                 continue
             reserved[name] = outs
             # A mean over the draws, matching the surrogate side below, which is
@@ -404,7 +435,12 @@ def surrogate_overlap(
                 margins.setdefault(key, []).append(top_psnr - clean_ref[rname][-1])
                 best_abs.setdefault(key, []).append(top_psnr)
 
-    baseline = {k: float(np.mean(v)) for k, v in clean_ref.items()}
+    # Only families that survived on at least one cover.  Taking the mean of an
+    # empty list gives nan and two RuntimeWarnings, which a single-cover call on
+    # ``horse`` reaches today: contrast_stretch is the identity there, so its
+    # list is empty.  No row exists for such a family, so the nan was unused -
+    # but it printed into the study's console, and CI does not escalate it.
+    baseline = {k: float(np.mean(v)) for k, v in clean_ref.items() if v}
     rows = [
         {
             "surrogate": s,
@@ -425,16 +461,29 @@ def surrogate_overlap(
             # "clears zero on every cover" as a statement at the published
             # ``draws``, not a draws-free fact.
             "margin_db_worst_cover": round(float(np.min(v)), 2),
-            "margin_db_cover_spread": round(float(np.std(v, ddof=1)), 2) if len(v) > 1 else 0.0,
-            "n_covers_above_zero": int(sum(x > 0 for x in v)),
+            # ddof=1, matching every published +- in this project.  ``None``
+            # rather than 0.0 on a single cover: a spread of zero reads as
+            # "every cover agrees" where the honest answer is undefined.
+            "margin_db_cover_spread": round(float(np.std(v, ddof=1)), 2) if len(v) > 1 else None,
+            # the ROUNDED margin, matching the published figures and the
+            # ``margin_db_worst_cover > 0`` test in studies.py.  On the raw value
+            # an identity surrogate scores +1 to +3 ULP rather than exactly zero
+            # - ``top_psnr`` means over a 2-D array where the baseline means over
+            # a 1-D one - so 42 of 213 exactly-tied margins counted as wins, and
+            # a row could report "no better than doing nothing" and "beats doing
+            # nothing on every cover" at once.
+            "n_covers_above_zero": int(sum(round(x, 2) > 0 for x in v)),
             "n_covers": len(v),
         }
         for (s, r), v in margins.items()
     ]
     rows.sort(key=lambda d: -d["margin_db"])
-    if skipped_no_ops:
-        for row in rows:
-            row["covers_where_the_attack_was_a_no_op"] = sorted(
-                {c for c, r in skipped_no_ops if r == row["reserved"]}
-            )
+    # Always emitted, so a consumer need not guess whether the key is there.
+    for row in rows:
+        row["draws_dropped_as_no_ops"] = {
+            c: n for (c, r), n in sorted(skipped_no_ops.items()) if r == row["reserved"]
+        }
+        row["covers_where_the_attack_was_a_no_op"] = sorted(
+            c for (c, r), n in skipped_no_ops.items() if r == row["reserved"] and n == draws
+        )
     return rows[:top]

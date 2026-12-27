@@ -696,6 +696,25 @@ matters for deployment — flagged share at the calibrated threshold `+0.193`.
   named in the command's own output (`contrast_stretch` is now scored on `26`
   covers, not `27`). Its margin went `−1.54 → −0.03` and its worst cover
   `−40.89 → −0.12`.*
+
+  *Two smaller faults in the same place, found by mutation-testing the fix
+  rather than by reading it. Recording only an **all-draws** no-op hid the
+  partial case, where a cover's margin quietly rested on one or two surviving
+  draws while the row still reported the full cover count — the command now
+  publishes `draws_dropped_as_no_ops` per cover. And `n_covers_above_zero`
+  compared the **unrounded** per-cover margin against zero where every other
+  field rounds to 2 dp; because the surrogate term means over a 2-D array while
+  the baseline means over a 1-D one, the identity case lands 1 to 3 ULP either
+  side of zero instead of on it, and `42` of `213` exactly tied margins were
+  counted as wins. No published figure moved — the three blur families sit far
+  above the rounding and the other five are negative — but it is the field the
+  every-cover claim rests on, and it was wrong in exactly the degenerate case
+  the guard test exists to police. Four mutations of this code — removing the
+  no-op filter outright, keeping it but dropping its bookkeeping, filtering the
+  surrogate side while leaving the baseline over all draws, and counting ties as
+  wins — all passed the full suite before a test was written that inserts a
+  no-op draw deliberately. The third is this project's recurring sampling
+  asymmetry one level further down.*
 * **Both halves of the operating point are published**, because a flagged share
   means nothing without the false-flag rate it was bought at. Transfer to test
   covers is good in four folds of five — 16 of the 25 arm-folds come in at or
@@ -990,7 +1009,7 @@ docs/                  IMPROVEMENTS.md (v2/v3), algorithm.md (v1), images/
 scripts/               reproduce_all.sh, worked_example.py, train_classifier.py,
                        build_site.py and browser_check.mjs (build and test the live demo)
 run_photoshield.*      start files for Windows (.bat), macOS (.command) and Linux (.sh)
-tests/                 pytest suite (375 tests)
+tests/                 pytest suite (376 tests)
 results/               generated tables and figures
 ```
 
